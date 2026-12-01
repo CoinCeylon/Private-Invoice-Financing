@@ -4,7 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, describe, it } from "node:test";
 import express from "express";
-import { extractionRouter } from "./extraction.js";
+import { createExtractionClient, ExtractionError, extractionRouter } from "./extraction.js";
 
 type Handler = (req: IncomingMessage, body: Buffer, res: ServerResponse) => void;
 
@@ -121,5 +121,63 @@ describe("POST /extract/invoice with the service down", () => {
     } finally {
       api.close();
     }
+  });
+});
+
+describe("extraction client", () => {
+  let handle: Handler;
+  let received: { path?: string; contentType?: string; body: string } | null;
+  let service: Server;
+  let url: string;
+  const file = { name: "slip.png", contentType: "image/png", bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) };
+
+  before(async () => {
+    service = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => handle(req, Buffer.concat(chunks), res));
+    });
+    url = await listen(service);
+  });
+
+  after(() => {
+    service.close();
+  });
+
+  beforeEach(() => {
+    received = null;
+    handle = (req, body, res) => {
+      received = { path: req.url, contentType: req.headers["content-type"], body: body.toString() };
+      reply(res, 200, { ok: true, discrepancies: [] });
+    };
+  });
+
+  it("sends the slip with the payment instruction as a JSON string field", async () => {
+    const instruction = { amount_minor: 12_000_000, currency: "LKR" as const, destination_account: "0042 0000 6901", reference: "INV-0042-01" };
+    await createExtractionClient(url).extractSlip(file, instruction);
+    assert.equal(received?.path, "/extract/slip");
+    assert.match(received?.contentType ?? "", /^multipart\/form-data/);
+    assert.match(received?.body ?? "", /name="instruction"\r\n\r\n\{"amount_minor":12000000,"currency":"LKR"/);
+    assert.match(received?.body ?? "", /filename="slip.png"/);
+  });
+
+  it("posts the check as JSON", async () => {
+    const result = await createExtractionClient(url).checkInvoice({ invoice: { total_minor: 1 } });
+    assert.deepEqual(result, { ok: true, discrepancies: [] });
+    assert.equal(received?.path, "/check/invoice");
+    assert.equal(received?.contentType, "application/json");
+  });
+
+  it("tells an unreadable document (4xx, with the service's reason) from an outage", async () => {
+    handle = (_req, _body, res) => reply(res, 422, { detail: "No readable text found." });
+    await assert.rejects(createExtractionClient(url).extractInvoice(file),
+      (error: unknown) => error instanceof ExtractionError && error.kind === "unreadable" && error.message === "No readable text found.");
+
+    handle = (_req, _body, res) => reply(res, 500, { detail: "Traceback" });
+    await assert.rejects(createExtractionClient(url).extractInvoice(file),
+      (error: unknown) => error instanceof ExtractionError && error.kind === "unavailable" && !/Traceback/.test(error.message));
+
+    await assert.rejects(createExtractionClient("http://127.0.0.1:9").extractInvoice(file),
+      (error: unknown) => error instanceof ExtractionError && error.kind === "unavailable");
   });
 });

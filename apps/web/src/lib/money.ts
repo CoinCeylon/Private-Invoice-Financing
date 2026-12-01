@@ -1,9 +1,7 @@
-export type Currency = 'LKR' | 'USD'
+import type { Currency, Money } from '@invoice-veil/shared'
 
-export interface Money {
-  minorUnits: number
-  currency: Currency
-}
+// One definition of the money types for the web app, the API and the chain libraries.
+export type { Currency, Money }
 
 const formatters = {
   LKR: createFormatter('LKR'),

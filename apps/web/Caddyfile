@@ -1,0 +1,17 @@
+# Serves the built web app and forwards /api/... to the API without the /api prefix, like the Vite dev proxy.
+# Plain HTTP on port 80; HTTPS on a real domain is the deployment's job (Stage 3).
+:80 {
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy {$API_UPSTREAM}
+	}
+
+	handle {
+		root * /srv
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}

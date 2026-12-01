@@ -106,19 +106,19 @@ The TypeScript versions are in `packages/shared/src`, with working fakes in `pac
 ### P2: Backend
 
 - [x] Use `statusLabels` and `actionRules` from `@invoice-veil/shared` instead of the API's own copies
-- [ ] Tables: `memberships`, `documents`, `invoice_versions`, `listings`, `offers`, `purchase_orders`, `delivery_receipts`, `payments`, `chain_events`, plus the per-invoice chain columns in `docs/interfaces.md` § 7
-- [ ] Every `InvoiceVeilApi` method served over HTTP: ledger snapshot, invoice detail per role, upload, `act`
-- [ ] Every `InvoiceAction` as a state change with checks (who may do it, in which status)
-- [ ] Upload: store the file, call extraction, save the review; slip upload calls `/extract/slip`
-- [ ] Sealed offers: a lender sees only their own offer, the buyer sees no offers or fees
-- [ ] Documents disclosed only to the selected lender, after the pledge
-- [ ] Payment instruction with reference, settlement steps, buyer track record from history
-- [ ] `CHAIN_MODE=fake` wires `FakeRegistry` and `FakeProver` (from `@invoice-veil/shared/fakes`), so the whole flow runs without chains
-- [ ] Chain event indexer working against `FakeRegistry.listEvents`, replay creates no duplicates
-- [ ] Visibility tests: buyer cannot see offers or fees, Lender B cannot see Lender A's offer or documents
-- [ ] `apps/web/src/lib/http-api.ts` implements the full `InvoiceVeilApi`, tested with mocked `fetch`
-- [ ] Shared function (`formatMinor` or the money types) used in the web app
-- [ ] Web and API Dockerfiles; versions table in the README
+- [x] Tables: `memberships`, `documents`, `invoice_versions`, `listings`, `offers`, `purchase_orders`, `delivery_receipts`, `payments`, `chain_events`, plus the per-invoice chain columns in `docs/interfaces.md` § 7
+- [x] Every `InvoiceVeilApi` method served over HTTP: ledger snapshot, invoice detail per role, upload, `act`
+- [x] Every `InvoiceAction` as a state change with checks (who may do it, in which status)
+- [x] Upload: store the file, call extraction, save the review; slip upload calls `/extract/slip`
+- [x] Sealed offers: a lender sees only their own offer, the buyer sees no offers or fees
+- [x] Documents disclosed only to the selected lender (from Offer selected, as `docs/interfaces.md` § 6 says: the lender checks them before signing the pledge)
+- [x] Payment instruction with reference, settlement steps, buyer track record from history
+- [x] `CHAIN_MODE=fake` wires `FakeRegistry` and `FakeProver` (from `@invoice-veil/shared/fakes`), so the whole flow runs without chains
+- [x] Chain event indexer working against `FakeRegistry.listEvents`, replay creates no duplicates
+- [x] Visibility tests: buyer cannot see offers or fees, Lender B cannot see Lender A's offer or documents
+- [x] `apps/web/src/lib/http-api.ts` implements the full `InvoiceVeilApi`, tested with mocked `fetch`
+- [x] Shared function (`formatMinor` or the money types) used in the web app
+- [x] Web and API Dockerfiles; versions table in the README
 
 ### P3: Cardano
 
