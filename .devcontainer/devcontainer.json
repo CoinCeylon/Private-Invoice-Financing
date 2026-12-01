@@ -20,17 +20,20 @@
   "customizations": {
     "vscode": {
       "extensions": [
+        "openai.chatgpt",
+        "mhutchie.git-graph",
         "txpipe.aiken",
         "dbaeumer.vscode-eslint",
         "esbenp.prettier-vscode",
         "ms-python.python",
         "Prisma.prisma",
         "ms-azuretools.vscode-docker"
+
       ],
       "settings": {
         "python.defaultInterpreterPath": "/opt/python/bin/python3"
       }
     }
   },
-  "postCreateCommand": "sudo chown node:node node_modules apps/web/node_modules apps/api/node_modules packages/shared/node_modules services/extraction/.venv && pnpm install && pnpm --filter @invoice-veil/shared build"
+  "postCreateCommand": "git config --global --add safe.directory ${containerWorkspaceFolder} && sudo chown node:node node_modules apps/web/node_modules apps/api/node_modules packages/shared/node_modules services/extraction/.venv && pnpm install && pnpm --filter @invoice-veil/shared build"
 }
