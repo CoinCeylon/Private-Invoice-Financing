@@ -1,0 +1,167 @@
+{
+  "preamble": {
+    "title": "invoice-veil/cardano",
+    "description": "Aiken contracts for project 'invoice-veil/cardano'",
+    "version": "0.0.0",
+    "plutusVersion": "v3",
+    "compiler": {
+      "name": "Aiken",
+      "version": "v1.1.24+bacbeb3"
+    },
+    "license": "Apache-2.0"
+  },
+  "validators": [
+    {
+      "title": "registry.invoice_registry.mint",
+      "redeemer": {
+        "title": "_redeemer",
+        "schema": {
+          "$ref": "#/definitions/Data"
+        }
+      },
+      "compiledCode": "587901010029800aba2aba1aab9eaab9dab9a4888896600264646530013005375400314a13007003980380124444b30013370e900000244c94010dd7180598051baa0058acc004cdc3a400400913233225006300c001300c300d001300a375400b1640208040600c600e002600c00260066ea801a29344d9590011",
+      "hash": "44938d427e9ec2a8bdb47d89f654d3dc7de0796b8135fa74cf64d82a"
+    },
+    {
+      "title": "registry.invoice_registry.spend",
+      "datum": {
+        "title": "_datum",
+        "schema": {
+          "$ref": "#/definitions/invoice_veil~1registry~1RegistryDatum"
+        }
+      },
+      "redeemer": {
+        "title": "_redeemer",
+        "schema": {
+          "$ref": "#/definitions/Data"
+        }
+      },
+      "compiledCode": "587901010029800aba2aba1aab9eaab9dab9a4888896600264646530013005375400314a13007003980380124444b30013370e900000244c94010dd7180598051baa0058acc004cdc3a400400913233225006300c001300c300d001300a375400b1640208040600c600e002600c00260066ea801a29344d9590011",
+      "hash": "44938d427e9ec2a8bdb47d89f654d3dc7de0796b8135fa74cf64d82a"
+    },
+    {
+      "title": "registry.invoice_registry.else",
+      "redeemer": {
+        "schema": {}
+      },
+      "compiledCode": "587901010029800aba2aba1aab9eaab9dab9a4888896600264646530013005375400314a13007003980380124444b30013370e900000244c94010dd7180598051baa0058acc004cdc3a400400913233225006300c001300c300d001300a375400b1640208040600c600e002600c00260066ea801a29344d9590011",
+      "hash": "44938d427e9ec2a8bdb47d89f654d3dc7de0796b8135fa74cf64d82a"
+    }
+  ],
+  "definitions": {
+    "ByteArray": {
+      "dataType": "bytes"
+    },
+    "Data": {
+      "title": "Data",
+      "description": "Any Plutus data."
+    },
+    "Int": {
+      "dataType": "integer"
+    },
+    "Option<aiken/crypto/VerificationKeyHash>": {
+      "title": "Option",
+      "anyOf": [
+        {
+          "title": "Some",
+          "description": "An optional value.",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": [
+            {
+              "$ref": "#/definitions/aiken~1crypto~1VerificationKeyHash"
+            }
+          ]
+        },
+        {
+          "title": "None",
+          "description": "Nothing.",
+          "dataType": "constructor",
+          "index": 1,
+          "fields": []
+        }
+      ]
+    },
+    "aiken/crypto/VerificationKeyHash": {
+      "title": "VerificationKeyHash",
+      "dataType": "bytes"
+    },
+    "invoice_veil/registry/RegistryDatum": {
+      "title": "RegistryDatum",
+      "description": "Datum held by the single registry-token UTxO for an invoice.",
+      "anyOf": [
+        {
+          "title": "RegistryDatum",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": [
+            {
+              "title": "invoice_key",
+              "$ref": "#/definitions/ByteArray"
+            },
+            {
+              "title": "commitment",
+              "$ref": "#/definitions/ByteArray"
+            },
+            {
+              "title": "supplier",
+              "$ref": "#/definitions/aiken~1crypto~1VerificationKeyHash"
+            },
+            {
+              "title": "buyer",
+              "$ref": "#/definitions/aiken~1crypto~1VerificationKeyHash"
+            },
+            {
+              "title": "lender",
+              "$ref": "#/definitions/Option<aiken~1crypto~1VerificationKeyHash>"
+            },
+            {
+              "title": "state",
+              "$ref": "#/definitions/invoice_veil~1registry~1RegistryState"
+            },
+            {
+              "title": "version",
+              "$ref": "#/definitions/Int"
+            }
+          ]
+        }
+      ]
+    },
+    "invoice_veil/registry/RegistryState": {
+      "title": "RegistryState",
+      "description": "Frozen on-chain registry states from docs/interfaces.md section 3.",
+      "anyOf": [
+        {
+          "title": "Available",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": []
+        },
+        {
+          "title": "Pledged",
+          "dataType": "constructor",
+          "index": 1,
+          "fields": []
+        },
+        {
+          "title": "Defaulted",
+          "dataType": "constructor",
+          "index": 2,
+          "fields": []
+        },
+        {
+          "title": "Closed",
+          "dataType": "constructor",
+          "index": 3,
+          "fields": []
+        },
+        {
+          "title": "Cancelled",
+          "dataType": "constructor",
+          "index": 4,
+          "fields": []
+        }
+      ]
+    }
+  }
+}
