@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { RegistryError } from "@invoice-veil/shared";
+import { test } from "node:test";
+import { DEFAULT_PROTOCOL_PARAMETERS, DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST, cst, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+import type { IFetcher, UTxO } from "@meshsdk/core";
+import { loadBlueprint } from "./blueprint.js";
+import { createRegistry } from "./registry.js";
+import { decodeDatum, encodeDatum, encodeRegister, encodeSpend } from "./encoding.js";
+import type { RegistryProvider } from "./provider.js";
+
+const script = loadBlueprint();
+const buyer = "bb".repeat(28);
+const supplier = "aa".repeat(28);
+const lender = "cc".repeat(28);
+const invoiceKey = "11".repeat(32);
+const commitment = "22".repeat(32);
+const buyerAddress = serializeAddressObj(pubKeyAddress(buyer), 0);
+const supplierAddress = serializeAddressObj(pubKeyAddress(supplier), 0);
+const lenderAddress = serializeAddressObj(pubKeyAddress(lender), 0);
+
+function utxo(txHash: string, outputIndex: number, address: string, amount: UTxO["output"]["amount"], plutusData?: string): UTxO {
+  return { input: { txHash, outputIndex }, output: { address, amount, plutusData } };
+}
+const funds = [
+  utxo("01".repeat(32), 0, buyerAddress, [{ unit: "lovelace", quantity: "30000000" }]),
+  utxo("02".repeat(32), 0, buyerAddress, [{ unit: "lovelace", quantity: "5000000" }]),
+  utxo("03".repeat(32), 0, supplierAddress, [{ unit: "lovelace", quantity: "30000000" }]),
+  utxo("04".repeat(32), 0, supplierAddress, [{ unit: "lovelace", quantity: "5000000" }]),
+  utxo("05".repeat(32), 0, lenderAddress, [{ unit: "lovelace", quantity: "30000000" }]),
+  utxo("06".repeat(32), 0, lenderAddress, [{ unit: "lovelace", quantity: "5000000" }]),
+];
+const offlineFetcher = { fetchUTxOs: async () => [] } as unknown as IFetcher;
+const states = ["Available", "Pledged", "Defaulted", "Closed", "Cancelled"] as const;
+function record(state: typeof states[number] = "Available") {
+  const datum = { invoiceKey, commitment, supplier, buyer, lender: state === "Available" || state === "Cancelled" ? null : lender, state, version: 0 };
+  return utxo("10".repeat(32), 0, script.address, [
+    { unit: "lovelace", quantity: "3000000" }, { unit: script.policyId + invoiceKey, quantity: "1" },
+  ], encodeDatum(datum));
+}
+function provider(registryRecord?: UTxO, evaluate?: RegistryProvider["evaluate"]): RegistryProvider {
+  return {
+    async fetchAddressUTxOs(address) { return address === script.address ? registryRecord ? [registryRecord] : [] : funds.filter(f => f.output.address === address); },
+    async fetchUTxOs() { return registryRecord ? [registryRecord] : []; },
+    async parameters() { return { protocol: DEFAULT_PROTOCOL_PARAMETERS, costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST] }; },
+    evaluate: evaluate ?? (async (cbor, inputs) => new cst.OfflineEvaluatorScalus(
+      offlineFetcher, "preprod",
+    ).evaluateTx(cbor, inputs)),
+  };
+}
+
+function body(tx: { cbor: string }) {
+  return cst.deserializeTx(tx.cbor).body().toCore();
+}
+
+test("constructs and evaluates a balanced Mesh registration", async () => {
+  const tx = await createRegistry(script, provider()).register({ invoiceKey, commitment, supplier, buyer });
+  const decoded = body(tx);
+  assert.deepEqual(tx.requiredSigners, [buyer]);
+  assert.deepEqual(decoded.requiredExtraSignatures, [buyer]);
+  assert.equal(decoded.collaterals?.length, 1);
+  assert.ok(BigInt(decoded.fee) > 0n);
+  assert.ok(decoded.mint);
+  const output = decoded.outputs.find(output => output.address === script.address);
+  assert.ok(output?.datum && typeof output.datum === "object" && "cbor" in output.datum);
+  assert.deepEqual(decodeDatum(output.datum.cbor), {
+    invoiceKey, commitment, supplier, buyer, lender: null, state: "Available", version: 0,
+  });
+  const redeemer = cst.deserializeTx(tx.cbor).witnessSet().redeemers()?.values()[0];
+  assert.equal(redeemer?.data().toCbor(), encodeRegister({ invoiceKey, commitment, supplier, buyer, lender: null, state: "Available", version: 0 }));
+  assert.deepEqual((await new cst.OfflineEvaluatorScalus(offlineFetcher, "preprod").evaluateTx(tx.cbor, funds)).map(x => x.tag), ["MINT"]);
+});
+
+test("all spending builders preserve the token and pass offline Plutus evaluation", async () => {
+  const amendedCommitment = "33".repeat(32);
+  const cases = [
+    { state: "Available", action: "amend", call: (r: ReturnType<typeof createRegistry>) => r.amend(invoiceKey, amendedCommitment), signers: [buyer, supplier], next: "Available", redeemer: encodeSpend("amend", amendedCommitment) },
+    { state: "Available", action: "pledge", call: (r: ReturnType<typeof createRegistry>) => r.pledge(invoiceKey, lender), signers: [supplier, lender], next: "Pledged", redeemer: encodeSpend("pledge", lender) },
+    { state: "Pledged", action: "default", call: (r: ReturnType<typeof createRegistry>) => r.markDefaulted(invoiceKey), signers: [lender], next: "Defaulted", redeemer: encodeSpend("markDefaulted") },
+    { state: "Pledged", action: "close", call: (r: ReturnType<typeof createRegistry>) => r.close(invoiceKey), signers: [lender], next: "Closed", redeemer: encodeSpend("close") },
+    { state: "Defaulted", action: "close", call: (r: ReturnType<typeof createRegistry>) => r.close(invoiceKey), signers: [lender], next: "Closed", redeemer: encodeSpend("close") },
+    { state: "Available", action: "cancel", call: (r: ReturnType<typeof createRegistry>) => r.cancel(invoiceKey), signers: [buyer, supplier], next: "Cancelled", redeemer: encodeSpend("cancel") },
+  ] as const;
+  for (const item of cases) {
+    const input = record(item.state);
+    const tx = await item.call(createRegistry(script, provider(input)));
+    const decoded = body(tx);
+    assert.deepEqual(tx.requiredSigners, item.signers, item.action);
+    assert.deepEqual(decoded.requiredExtraSignatures, item.signers, item.action);
+    assert.ok(decoded.inputs.some(i => i.txId === input.input.txHash && i.index === input.input.outputIndex), item.action);
+    assert.equal(decoded.collaterals?.length, 1, item.action);
+    assert.ok(!decoded.inputs.some(i => i.txId === decoded.collaterals?.[0].txId && i.index === decoded.collaterals?.[0].index), item.action);
+    assert.ok(BigInt(decoded.fee) > 0n, item.action);
+    assert.equal(decoded.mint?.size ?? 0, 0, item.action);
+    const successor = decoded.outputs.filter(output => output.address === script.address);
+    assert.equal(successor.length, 1, item.action);
+    assert.ok(successor[0].datum && typeof successor[0].datum === "object" && "cbor" in successor[0].datum);
+    const next = decodeDatum(successor[0].datum.cbor);
+    assert.equal(next.state, item.next, item.action);
+    assert.equal(next.invoiceKey, invoiceKey, item.action);
+    assert.equal(next.supplier, supplier, item.action);
+    assert.equal(next.buyer, buyer, item.action);
+    assert.equal(next.commitment, item.action === "amend" ? amendedCommitment : commitment, item.action);
+    assert.equal(next.version, item.action === "amend" ? 1 : 0, item.action);
+    assert.equal(next.lender, item.action === "pledge" || item.state !== "Available" ? lender : null, item.action);
+    assert.ok(BigInt(successor[0].value.coins) >= 3000000n, item.action);
+    assert.ok(successor[0].value.assets?.has(script.policyId + invoiceKey), item.action);
+    assert.equal(cst.deserializeTx(tx.cbor).witnessSet().redeemers()?.values()[0]?.data().toCbor(), item.redeemer, item.action);
+    const result = await new cst.OfflineEvaluatorScalus(offlineFetcher, "preprod").evaluateTx(tx.cbor, [...funds, input]);
+    assert.deepEqual(result.map(x => x.tag), ["SPEND"], item.action);
+  }
+});
+
+test("ineligible pledge reaches the script evaluator", async () => {
+  let calls = 0;
+  const base = provider(record("Pledged"));
+  const registry = createRegistry(script, {
+    ...base,
+    evaluate: async (cbor, inputs) => {
+      calls++;
+      try { return await base.evaluate(cbor, inputs); }
+      catch (error) {
+        if (error && typeof error === "object" && "message" in error &&
+            String(error.message).startsWith("Error evaluated")) {
+          throw new RegistryError("script-rejected", "The registry script rejected the pledge.");
+        }
+        throw error;
+      }
+    },
+  });
+  await assert.rejects(registry.pledge(invoiceKey, lender), { code: "script-rejected" });
+  assert.ok(calls > 0);
+});
+
+test("rejects missing, duplicate, forged and stale registry records", async () => {
+  await assert.rejects(createRegistry(script, provider()).pledge(invoiceKey, lender), { code: "not-found" });
+  const valid = record();
+  await assert.rejects(createRegistry(script, provider(valid)).register({ invoiceKey, commitment, supplier, buyer }), { code: "already-registered" });
+  const wrongPolicy = { ...valid, output: { ...valid.output, amount: [
+    { unit: "lovelace", quantity: "3000000" }, { unit: "ee".repeat(28) + invoiceKey, quantity: "1" },
+  ] } };
+  await assert.rejects(createRegistry(script, provider(wrongPolicy)).pledge(invoiceKey, lender), { code: "not-found" });
+  const duplicate = { ...valid, input: { txHash: "12".repeat(32), outputIndex: 0 } };
+  const duplicateProvider = { ...provider(valid), fetchAddressUTxOs: async (address: string) => address === script.address ? [valid, duplicate] : funds.filter(f => f.output.address === address) };
+  await assert.rejects(createRegistry(script, duplicateProvider).pledge(invoiceKey, lender), { code: "submit-failed" });
+  const tokenless = { ...valid, output: { ...valid.output, amount: [{ unit: "lovelace", quantity: "3000000" }, { unit: script.policyId + invoiceKey, quantity: "2" }] } };
+  await assert.rejects(createRegistry(script, provider(tokenless)).pledge(invoiceKey, lender), { code: "submit-failed" });
+  const extraAsset = { ...valid, output: { ...valid.output, amount: [
+    ...valid.output.amount, { unit: script.policyId + "99".repeat(32), quantity: "1" },
+  ] } };
+  await assert.rejects(createRegistry(script, provider(extraAsset)).pledge(invoiceKey, lender), { code: "submit-failed" });
+  const noDatum = { ...valid, output: { ...valid.output, plutusData: undefined } };
+  await assert.rejects(createRegistry(script, provider(noDatum)).pledge(invoiceKey, lender), { code: "submit-failed" });
+  const mismatched = { ...valid, output: { ...valid.output, plutusData: encodeDatum({ ...decodeDatum(valid.output.plutusData!), invoiceKey: "99".repeat(32) }) } };
+  await assert.rejects(createRegistry(script, provider(mismatched)).pledge(invoiceKey, lender), { code: "submit-failed" });
+  const stale = { ...provider(valid), fetchUTxOs: async () => [] };
+  await assert.rejects(createRegistry(script, stale).pledge(invoiceKey, lender), { code: "not-found" });
+});
+
+test("rejects missing funds, missing collateral and network failures", async () => {
+  const input = { invoiceKey, commitment, supplier, buyer };
+  const noFunds = { ...provider(), fetchAddressUTxOs: async () => [] };
+  await assert.rejects(createRegistry(script, noFunds).register(input), { code: "insufficient-funds" });
+  const noCollateral = { ...provider(), fetchAddressUTxOs: async (address: string) => address === script.address ? [] :
+    funds.filter(f => f.output.address === address).map(f => ({ ...f, output: { ...f.output, amount: [...f.output.amount, { unit: "ee".repeat(28), quantity: "1" }] } })) };
+  await assert.rejects(createRegistry(script, noCollateral).register(input), { code: "insufficient-funds" });
+  const unavailable = { ...provider(), fetchAddressUTxOs: async (): Promise<UTxO[]> => { throw new Error("timeout"); } };
+  await assert.rejects(createRegistry(script, unavailable).register(input), { code: "provider-unavailable" });
+});
+
+test("preserves unrelated registry output assets", async () => {
+  const source = record();
+  const asset = { unit: "ee".repeat(28) + "01", quantity: "5" };
+  source.output.amount.push(asset);
+  const tx = await createRegistry(script, provider(source)).pledge(invoiceKey, lender);
+  const successor = body(tx).outputs.find(output => output.address === script.address);
+  assert.equal(successor?.value.assets?.get(asset.unit), 5n);
+  assert.equal(successor?.value.assets?.get(script.policyId + invoiceKey), 1n);
+});
+
+test("provider failures stay distinct from script rejections", async () => {
+  let calls = 0;
+  const base = provider(record());
+  const failing = { ...base, evaluate: async (): Promise<never> => { calls++; throw new Error("provider timeout"); } };
+  await assert.rejects(createRegistry(script, failing).pledge(invoiceKey, lender), { code: "provider-unavailable" });
+  assert.ok(calls > 0);
+});
+
+
+test("isolates simultaneous builders and deduplicates coincident role signers", async () => {
+  const base = provider();
+  const registry = createRegistry(script, base);
+  const [first, second] = await Promise.all([
+    registry.register({ invoiceKey, commitment, supplier, buyer }),
+    registry.register({ invoiceKey: "99".repeat(32), commitment, supplier, buyer }),
+  ]);
+  assert.notEqual(first.txId, second.txId);
+  assert.deepEqual(first.requiredSigners, [buyer]);
+  assert.deepEqual(second.requiredSigners, [buyer]);
+  const sameRole = record();
+  const datum = decodeDatum(sameRole.output.plutusData!);
+  sameRole.output.plutusData = encodeDatum({ ...datum, supplier: buyer });
+  const overlapping = await createRegistry(script, provider(sameRole)).amend(invoiceKey, "33".repeat(32));
+  assert.deepEqual(overlapping.requiredSigners, [buyer]);
+});

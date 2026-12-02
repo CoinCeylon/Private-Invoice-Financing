@@ -1,32 +1,23 @@
-// Mesh + Blockfrost implementation of the frozen CardanoRegistry interface.
-// Phase 1 exposes the integration boundary only; Phase 2 supplies chain logic.
-
 import { RegistryError } from "@invoice-veil/shared";
 import type { CardanoRegistry, Signer } from "@invoice-veil/shared";
+import { loadBlueprint } from "./blueprint.js";
+import { blockfrostProvider } from "./provider.js";
+import { createRegistry, unavailable } from "./registry.js";
 
 export interface CardanoRegistryConfig {
   network: "preprod";
   blockfrostProjectId: string;
 }
 
-function phaseTwoUnavailable(): never {
-  throw new RegistryError(
-    "provider-unavailable",
-    "The Cardano registry foundation is installed, but Phase 2 chain logic is not implemented.",
-  );
+export function createCardanoRegistry(config: CardanoRegistryConfig): CardanoRegistry {
+  if (config?.network !== "preprod" || typeof config.blockfrostProjectId !== "string" ||
+      !/^preprod[A-Za-z0-9]+$/.test(config.blockfrostProjectId)) {
+    throw new RegistryError("provider-unavailable", "A Cardano Preprod Blockfrost project ID is required.");
+  }
+  return createRegistry(loadBlueprint(), blockfrostProvider(config.blockfrostProjectId));
 }
 
-/**
- * Creates the real Mesh-backed registry in Phase 2.
- *
- * This Phase 1 implementation fails explicitly so it cannot be mistaken for a
- * working registry or used to submit a transaction.
- */
-export function createCardanoRegistry(_config: CardanoRegistryConfig): CardanoRegistry {
-  return phaseTwoUnavailable();
-}
-
-/** Creates a server-side preprod test-wallet signer in Phase 2. */
+/** Demo signing is deferred to the wallet phase. */
 export async function createDemoSigner(_mnemonic: string): Promise<Signer> {
-  return phaseTwoUnavailable();
+  return unavailable();
 }
