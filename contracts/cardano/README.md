@@ -1,118 +1,249 @@
-# Invoice-Veil Cardano contract
+# Invoice-Veil Cardano registry
 
-Write validators in the `validators` folder, and supporting functions in the `lib` folder using `.ak` as a file extension.
+This Aiken project implements the public, authenticated invoice-state registry
+defined in `docs/interfaces.md` section 3. It targets Plutus V3 on Cardano
+preprod. It does not contain private invoice fields, verify a Midnight proof,
+construct Mesh transactions, create wallets, or submit transactions.
 
-```aiken
-validator my_first_validator {
-  spend(_datum: Option<Data>, _redeemer: Data, _output_reference: Data, _context: Data) {
-    True
-  }
-}
-```
+## Architecture
 
-## Building
+`invoice_registry` is one multi-purpose Plutus V3 script with two handlers:
 
-```sh
-aiken build
-```
+- `mint` creates a registry token and its initial `Available` state UTxO.
+- `spend` validates every subsequent state transition.
 
-## Configuring
+The same script hash is both the registry-token policy ID and the payment
+credential of the registry address. A spend derives the authentic policy ID
+from its own script input. This avoids a circular dependency between a separate
+minting policy and spending validator.
 
-**aiken.toml**
-```toml
-[config.default]
-network_id = 41
-```
-
-Or, alternatively, write conditional environment modules under `env`.
-
-## Testing
-
-You can write tests in any module using the `test` keyword. For example:
-
-```aiken
-use config
-
-test foo() {
-  config.network_id + 1 == 42
-}
-```
-
-To run all tests, simply do:
-
-```sh
-aiken check
-```
-
-To run only tests matching the string `foo`, do:
-
-```sh
-aiken check -m foo
-```
-
-## Documentation
-
-If you're writing a library, you might want to generate an HTML documentation for it.
-
-Use:
-
-```sh
-aiken docs
-```
-
-## Resources
-
-Find more on the [Aiken's user manual](https://aiken-lang.org).
-
-## Invoice-Veil responsibilities
-
-Phase 1 establishes the compiler, project layout, frozen datum types, and
-blueprint build. The current validator is intentionally fail-closed: every mint
-or spend is rejected until the Phase 2 transition and signature rules are
-implemented and tested.
-
-The completed validator will maintain one registry-token UTxO per invoice. Its
-asset name is the public 32-byte `invoiceKey`, and its inline datum follows the
-`RegistryDatum` type in `lib/invoice_veil/registry.ak`.
-
-Required transitions and signers are frozen in `docs/interfaces.md` section 3:
-
-| Operation | From | To | Required signers |
-| --- | --- | --- | --- |
-| register | no entry | Available | buyer |
-| amend | Available | Available, version + 1 | buyer + supplier |
-| pledge | Available | Pledged | supplier + lender |
-| mark defaulted | Pledged | Defaulted | lender |
-| close | Pledged or Defaulted | Closed | lender |
-| cancel | Available | Cancelled | buyer + supplier |
-
-Closed and Cancelled are terminal. A second pledge must reach the validator and
-be rejected there; the off-chain package must not hide that rejection with a
-state pre-check.
-
-## Project structure and commands
+Each invoice state UTxO must contain exactly one registry token:
 
 ```text
-aiken.toml                         project and pinned stdlib dependency
-lib/invoice_veil/registry.ak       frozen datum/state types and foundation test
-validators/registry.ak             fail-closed Phase 1 validator entry points
-plutus.json                        generated Plutus V3 blueprint
+policy id  = invoice_registry script hash (28 bytes)
+asset name = invoiceKey (32 bytes)
+quantity   = 1
 ```
 
-Run inside `contracts/cardano`:
+The token remains in exactly one successor at the same address for every
+transition, including terminal transitions. `Closed` and `Cancelled` records
+therefore remain visible and cannot be removed or recycled through this script.
+
+## Public datum
+
+```aiken
+RegistryDatum {
+  invoice_key: ByteArray,
+  commitment: ByteArray,
+  supplier: VerificationKeyHash,
+  buyer: VerificationKeyHash,
+  lender: Option<VerificationKeyHash>,
+  state: RegistryState,
+  version: Int,
+}
+```
+
+`invoice_key` and `commitment` must each decode to exactly 32 bytes. Supplier,
+buyer and lender hashes must be 28 bytes. Hex casing and the absence of a `0x`
+prefix are enforced by the future TypeScript/Mesh serialization boundary, not
+by Aiken after bytes have been decoded.
+
+State invariants:
+
+- `Available`: lender is `None`.
+- `Pledged`, `Defaulted`, `Closed`: lender is `Some(28-byte key hash)`.
+- `Cancelled`: lender is `None`.
+- `version` is non-negative, starts at zero, and changes only on amendment.
+
+No amount, currency, due date, invoice number, organization name, bank account,
+document, salt, witness, or proof secret is stored in this datum.
+
+## Datum and redeemer serialization
+
+Aiken data constructors are zero-indexed. Field ordering and indices are part
+of the future Mesh integration contract.
+
+| Type | Constructor index | Fields in order |
+| --- | ---: | --- |
+| `RegistryDatum` | 0 | invoice key, commitment, supplier, buyer, lender, state, version |
+| `RegistryState.Available` | 0 | none |
+| `RegistryState.Pledged` | 1 | none |
+| `RegistryState.Defaulted` | 2 | none |
+| `RegistryState.Closed` | 3 | none |
+| `RegistryState.Cancelled` | 4 | none |
+| `RegistryMintAction.Register` | 0 | complete initial datum |
+| `RegistryAction.Amend` | 0 | new 32-byte commitment |
+| `RegistryAction.Pledge` | 1 | lender verification-key hash |
+| `RegistryAction.MarkDefaulted` | 2 | none |
+| `RegistryAction.Close` | 3 | none |
+| `RegistryAction.Cancel` | 4 | none |
+
+Standard Aiken `Option` encoding is `Some` constructor 0 and `None`
+constructor 1. The generated `plutus.json` is the final schema authority after
+every successful `aiken build`.
+
+## Registration policy
+
+`Register(initialDatum)` requires all of the following:
+
+- a valid initial datum in state `Available`, lender `None`, version `0`;
+- the datum's buyer key hash in the transaction's actual extra signatories;
+- exactly one asset name minted under this policy;
+- that asset name equal to the datum's 32-byte `invoice_key`;
+- mint quantity exactly one;
+- exactly one output containing that token;
+- token quantity one and no second asset from this policy in that output;
+- the enterprise address of this same script (no stake credential);
+- an inline datum exactly equal to the registration redeemer datum.
+
+Burning and any registration mint with a negative, zero, or non-unit quantity
+are rejected. Minting an unexpected second registry asset under the policy is
+also rejected.
+
+## Lifecycle transition matrix
+
+All rows preserve the invoice key, supplier and buyer. Except for `Amend`, all
+rows also preserve the commitment and version.
+
+| Redeemer | Source | Destination | Required actual signers | Permitted change |
+| --- | --- | --- | --- | --- |
+| `Amend(newCommitment)` | Available | Available | buyer + supplier | commitment becomes the supplied 32 bytes; version increments by exactly 1 |
+| `Pledge(lender)` | Available | Pledged | supplier + supplied lender | lender becomes exactly the supplied signer |
+| `MarkDefaulted` | Pledged | Defaulted | recorded lender | state only |
+| `Close` | Pledged or Defaulted | Closed | recorded lender | state only |
+| `Cancel` | Available | Cancelled | buyer + supplier | state only |
+
+The frozen interface specifies no validity-range or due-date condition for
+default or close, so the validator invents none. Bank settlement is an
+off-chain fact recorded by P2 before the recorded lender authorizes `Close`;
+Cardano does not independently attest that a bank payment occurred.
+
+`Closed` and `Cancelled` are terminal because no redeemer accepts either as a
+source state. A second pledge is rejected from `Pledged` by the spending
+validator. The off-chain `pledge` builder must not pre-check lifecycle state;
+the failed transaction evaluation is exposed as `RegistryError` code
+`script-rejected`.
+
+## Token continuity and payment-recipient protection
+
+For every spend, the validator requires:
+
+- an inline input datum equal to the handler datum;
+- exactly one authenticated input for this policy ID and invoice asset name;
+- exactly one token in that input and no other asset from the registry policy;
+- no mint or burn under the registry policy;
+- exactly one successor containing the invoice token;
+- exactly one token in that successor and no other registry-policy asset;
+- the successor's complete address equal to the consumed address;
+- an inline successor datum satisfying the selected transition.
+
+These checks reject token substitution, removal, splitting, merging, multiple
+successors, forged replacement datums, address changes, and double satisfaction
+with multiple inputs carrying the same registry token. An arbitrary UTxO sent
+to the script is not an authenticated record unless it carries the expected
+token under the script's own policy.
+
+The lender supplied by `Pledge` must also sign. Later transitions preserve that
+same key hash and require it to authorize default or close. The buyer therefore
+reads the protected `lender` field as the payment recipient; neither supplier
+nor another lender can replace it through a valid transition.
+
+## Invoice identity and uniqueness limitation
+
+The API computes:
+
+```text
+invoiceKey = SHA-256("<buyer organization id>|<normalised invoice number>")
+```
+
+Normalization trims the invoice number, collapses whitespace and uppercases it.
+The token asset name is exactly the 32 decoded digest bytes. This makes repeated uploads of
+the same normalized invoice discoverable under one lookup key, but token
+identity alone does **not** prove global uniqueness.
+
+The frozen one-UTxO-per-invoice design has no global registry state, canonical
+seed input, or on-chain organization directory. A non-parameterized minting
+policy cannot inspect chain history, so a buyer can technically authorize a
+later mint of another unit with the same asset name. Consequently:
+
+- the validator guarantees one pledge per authenticated token lineage;
+- P2 must serialize competing attempts for the same invoice key and reject an existing
+  `invoiceKey`, including terminal entries;
+- the buyer registration key is trusted to authorize a given invoice only once;
+- organization-to-key ownership is established by P2, outside this script.
+
+This is the explicit trust assumption in `docs/interfaces.md` section 10. Full
+ledger-wide duplicate-registration prevention would require an incompatible
+global registry, a canonical one-shot authorization token, or another agreed
+uniqueness oracle. None is silently introduced here.
+
+## Cardano, P2 and P4 boundaries
+
+Cardano enforces datum shape, buyer consent to registration, lifecycle signer
+authorization, token continuity, immutable fields, the single-pledge state
+transition, and lender/payment-recipient preservation.
+
+P2 remains responsible for organization/key mapping, normalized invoice-key
+creation, duplicate registration control, and bank-settlement workflow. P3’s
+future Mesh library owns transaction construction, event decoding and mapping
+provider or script failures to the frozen registry errors. P2 consumes those
+events and de-duplicates replays. Public event kinds are `registered`, `amended`, `pledged`,
+`defaulted`, `closed`, and `cancelled`; they are derived from confirmed
+transactions by the off-chain indexer, in ascending slot order with an exclusive
+`afterSlot` cursor. The interface identifies a replay by `(txId, kind)`. Mesh
+should construct one registry action per transaction. A third party can batch
+distinct invoice spends with the same action when each has its own successor.
+Such a transaction produces two records with the same event identity. General
+indexing of these external batches needs an agreed event identity before they
+can enter the frozen feed.
+
+P4 alone computes and interprets the opaque 32-byte commitment and verifies the
+minimum-value proof on Midnight. P2 supplies a fresh salt to P4 for amendments. This Cardano script only preserves those
+bytes. Their presence is not evidence that Cardano independently verified a
+Midnight proof.
+
+## Tests and build
+
+The Aiken suite contains pure transition-matrix tests plus handler-level tests
+using realistic `Transaction`, input, output, token, datum and signer contexts.
+It covers valid registration and lifecycle paths, malformed byte lengths,
+missing signers, immutable-field and recipient tampering, second pledge,
+terminal states, wrong token identity/quantity/destination, missing or
+substituted tokens, multiple successors, mint/burn attempts, and double
+satisfaction. These are local script tests, not ledger concurrency tests;
+concurrent submission remains a later preprod test.
+
+Run inside `contracts/cardano` in the pinned Dev Container:
 
 ```bash
+aiken fmt
 aiken fmt --check
 aiken check -D
 aiken build
 ```
 
-The project requires Aiken `v1.1.24` and `aiken-lang/stdlib` `v4.0.0`. Both are
-pinned in `aiken.toml`; no Rust or Cargo installation is required.
+`aiken build` regenerates `plutus.json`. Verify its preamble reports Plutus V3
+and Aiken `v1.1.24`. The entries are
+`registry.invoice_registry.mint`, `registry.invoice_registry.spend`, and
+`registry.invoice_registry.else`. Each has identical compiled code and hash.
+There are no script parameters. The spend entry supplies the datum schema and
+each supported entry supplies its purpose-specific redeemer schema. Use the
+shared hash as both policy ID and enterprise payment script credential.
 
-## Phase 2
+## Future Mesh integration
 
-Phase 2 must implement the registry-token minting policy, all datum transition
-rules, signer checks, token preservation, terminal-state protection, and Aiken
-tests for unauthorized updates and a second pledge. No wallet creation,
-deployment, or preprod transaction is part of this foundation.
+`packages/cardano-registry` intentionally continues to fail closed until the
+separate Mesh transaction-building phase. That implementation must:
+
+- load the generated mint and spend handlers from `plutus.json`;
+- encode the constructors and field order listed above;
+- use inline datums and the exact 32-byte asset name;
+- add every validator-required key to `requiredSigners`;
+- preserve the authenticated token and address for state transitions;
+- avoid a lifecycle pre-check in `pledge` (the current fake pre-checks during
+  construction, while the real builder must let validator evaluation reject);
+- query/index the current UTxO and six public event kinds;
+- map provider and evaluation failures only to frozen `RegistryError` codes.
+
+No mainnet use, wallet funding, deployment, or real transaction submission is
+part of this on-chain foundation.

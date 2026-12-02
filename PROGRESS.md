@@ -20,31 +20,32 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 | Backend `apps/api` | P2 | Started. `/health`, `GET /invoices?role=` with per-role visibility, `POST /extract/invoice` proxy (supplier only, 10 MB limit). Tables: `organizations`, `invoices` only. Seed script for the four demo organizations. Status codes, labels, `Currency` and `Money` now come from `@invoice-veil/shared` (no local copies). No offers, documents, settlement or chain code yet. |
 | Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario (smoke-tested 28 Nov, no test runner in the package yet). Not used by the web app yet. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
-| Cardano `contracts/cardano` | P3 | Phase 1 foundation complete on `feature/p3-cardano-registry`: Aiken v1.1.24 project with stdlib v4.0.0, frozen datum/state types, fail-closed placeholder validator, generated `plutus.json`, and `aiken check -D` / `aiken build` passing. `@invoice-veil/cardano-registry` workspace package pins Mesh 1.9.1, reuses shared types, and passes 3 smoke tests. No production validator logic, wallets or preprod transactions yet. |
+| Cardano `contracts/cardano` | P3 | Phase 2 on-chain foundation implemented locally. Buyer-authorized minting, all lifecycle actions, signer checks and token continuity pass 52 Aiken checks. The generated Plutus V3 blueprint is reproducible. One pledge is enforced per authenticated entry. Invoice-key uniqueness depends on the buyer and P2, as specified. |
 | Midnight `contracts/midnight` | P4 | Not started (folder does not exist yet). Proof server runs in Compose. No spike recorded. |
 | Research | P5 | No interviews recorded yet. Two are due by 30 Nov. |
 
 ## Next up
 
 - Everyone: read your section of `docs/interfaces.md`, raise problems with P1 by 29 Nov.
-- P3: Phase 2 validator rules, Aiken transition/signature tests, Mesh implementation, then the preprod wallet/transaction spike.
+- P3: Mesh transaction construction and event indexing, then funded Preprod acceptance and concurrency tests. Resolve the event identity for externally batched spends with P2 before indexing them.
 - P4: tool spike (first proof) and minimum-value circuit.
 - P2: remaining tables and routes behind `InvoiceVeilApi`, with `CHAIN_MODE=fake`; use shared `actionRules` when building `act`.
 - P5: change the mock's USD threshold to 100,000 minor units to match `MIN1K_USD_V1`.
 
 ## Risks and blockers
 
-- Cardano has only a validated foundation; registry logic, Mesh integration and the preprod acceptance scenario remain. Midnight work has not started.
+- Cardano Mesh integration and the Preprod acceptance scenario remain. Midnight work has not started.
 - Organizer GitHub access must be confirmed by 5 Dec, 11:59 PM.
 
 ## Branches
 
 - `main`: everything above.
-- `feature/p3-cardano-registry`: P3 Phase 1 foundation, currently uncommitted for review.
+- `feature/p3-cardano-registry`: P3 Phase 2 on-chain changes are unstaged for review.
 - `Invoice-List-Slice-Nadil` (local and remote): older slice of the invoice list work; check whether it is already in `main` before deleting.
 
 ## Log
 
+- **2 Dec**: P3 verified the registry validator, regenerated the Plutus V3 blueprint and passed the Cardano, API and frontend regression checks. Mesh and Preprod remain future work.
 - **1 Dec**: P3 Phase 1 foundation added: Aiken contract scaffold and blueprint, frozen registry datum/state types, fail-closed validator, Mesh-backed package boundary, documentation and smoke tests. Aiken format/check/build and TypeScript typecheck/build/tests pass; no wallet or transaction was created.
 - **28 Nov**: API uses `statusLabels`, `listingStatusCodes`, `Currency`, `Money` and `isCurrency` from `@invoice-veil/shared` instead of its own copies (build and 10 API tests pass).
 - **28 Nov**: Stage 0 fixed without a meeting: `docs/interfaces.md`, interface types and fakes in `packages/shared`, chain env var names in `.env.example`.
