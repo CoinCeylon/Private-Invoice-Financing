@@ -5,7 +5,7 @@ use cardano/address.{Script}
 use cardano/assets.{PolicyId}
 use cardano/script_context.{ScriptContext, Withdrawing}
 use cardano/transaction.{
-  InlineDatum, Input, Output, OutputReference, Transaction,
+  DatumHash, InlineDatum, Input, Output, OutputReference, Transaction,
 }
 use invoice_veil/registry.{
   Amend, Available, Cancel, Cancelled, Close, Closed, Defaulted, MarkDefaulted,
@@ -461,14 +461,32 @@ fn spend_test_record(
   )
 }
 
-test validator_accepts_entire_transition_matrix() {
-  test_transition_cases()
-    |> list.all(
-        fn(row) {
-          let (current, action, next, signers) = row
-          spend_test_record(current, action, next, signers)
-        },
-      )
+fn accept_transition_case(case_index: Int) -> Bool {
+  expect Some((current, action, next, signers)) = list.at(
+    test_transition_cases(),
+    case_index,
+  )
+  spend_test_record(current, action, next, signers)
+}
+
+test validator_accepts_amend() {
+  accept_transition_case(0)
+}
+
+test validator_accepts_mark_defaulted() {
+  accept_transition_case(2)
+}
+
+test validator_accepts_close_from_pledged() {
+  accept_transition_case(3)
+}
+
+test validator_accepts_close_from_defaulted() {
+  accept_transition_case(4)
+}
+
+test validator_accepts_cancel() {
+  accept_transition_case(5)
 }
 
 test validator_requires_each_signer_for_every_transition() {
@@ -794,4 +812,342 @@ test validator_rejects_close_defaulted_of_unauthenticated_input() fail {
 
 test validator_rejects_cancel_of_unauthenticated_input() fail {
   expect spend_without_registry_token(5)
+}
+
+fn audit_states() -> List<RegistryDatum> {
+  let available = test_available_datum()
+  let pledged = test_pledged_datum()
+  [
+    available,
+    pledged,
+    RegistryDatum { ..pledged, state: Defaulted },
+    RegistryDatum { ..pledged, state: Closed },
+    RegistryDatum { ..available, state: Cancelled },
+  ]
+}
+
+test audit_exact_spending_state_matrix() {
+  // Test every source and destination with otherwise eligible fields and all role signatures.
+  list.all(
+    [
+      Amend(test_amended_commitment),
+      Pledge(test_lender),
+      MarkDefaulted,
+      Close,
+      Cancel,
+    ],
+    fn(action) {
+      list.all(
+        audit_states(),
+        fn(current) {
+          list.all(
+            audit_states(),
+            fn(candidate) {
+              let next = when action is {
+                Amend(commitment) ->
+                  RegistryDatum {
+                    ..candidate,
+                    commitment,
+                    version: current.version + 1,
+                  }
+                _ -> candidate
+              }
+              let allowed = when action is {
+                Amend(_) ->
+                  current.state == Available && next.state == Available
+                Pledge(_) -> current.state == Available && next.state == Pledged
+                MarkDefaulted ->
+                  current.state == Pledged && next.state == Defaulted
+                Close ->
+                  ( current.state == Pledged || current.state == Defaulted ) && next.state == Closed
+                Cancel -> current.state == Available && next.state == Cancelled
+              }
+              spend_test_record(
+                current,
+                action,
+                next,
+                [test_buyer, test_supplier, test_lender],
+              ) == allowed
+            },
+          )
+        },
+      )
+    },
+  )
+}
+
+test audit_spend_preserves_transition_specific_fields() {
+  list.all(
+    test_transition_cases(),
+    fn(row) {
+      let (current, action, next, signers) = row
+      let changed_commitment = if next.commitment == test_commitment {
+        test_amended_commitment
+      } else {
+        test_commitment
+      }
+      let changed_lender = if next.lender == None {
+        Some(test_lender)
+      } else {
+        Some(test_supplier)
+      }
+      let alterations = [
+        RegistryDatum { ..next, supplier: other_policy },
+        RegistryDatum { ..next, commitment: changed_commitment },
+        RegistryDatum { ..next, version: next.version + 1 },
+        RegistryDatum { ..next, lender: changed_lender },
+      ]
+      list.all(
+        alterations,
+        fn(altered) { !spend_test_record(current, action, altered, signers) },
+      )
+    },
+  )
+}
+
+test audit_financed_outputs_require_the_recorded_lender() {
+  list.all(
+    test_transition_cases(),
+    fn(row) {
+      let (current, action, next, signers) = row
+      when action is {
+        MarkDefaulted | Close -> and {
+            !spend_test_record(
+              current,
+              action,
+              RegistryDatum { ..next, lender: None },
+              signers,
+            ),
+            !spend_test_record(
+              current,
+              action,
+              RegistryDatum { ..next, lender: Some(other_policy) },
+              [other_policy],
+            ),
+          }
+        _ -> True
+      }
+    },
+  )
+}
+
+test audit_overlapping_roles_and_duplicate_signer_entries() {
+  let current = RegistryDatum { ..test_available_datum(), buyer: test_supplier }
+  let cancelled = RegistryDatum { ..current, state: Cancelled }
+  let pledged = RegistryDatum {
+    ..current,
+    lender: Some(test_supplier),
+    state: Pledged,
+  }
+  and {
+    spend_test_record(current, Cancel, cancelled, [test_supplier]),
+    spend_test_record(current, Pledge(test_supplier), pledged, [test_supplier]),
+    !spend_test_record(
+      test_available_datum(),
+      Pledge(test_lender),
+      test_pledged_datum(),
+      [test_supplier, test_supplier],
+    ),
+  }
+}
+
+test audit_registration_allows_unrelated_mint_output_and_signer() {
+  let current = test_available_datum()
+  let original = test_registration_transaction(
+    current,
+    1,
+    [other_policy, test_buyer],
+  )
+  let unrelated_output = Output {
+    ..test_registry_output(current, other_policy, other_invoice_key, 1),
+    address: address.from_verification_key(other_policy),
+  }
+  let tx = Transaction {
+    ..original,
+    mint: assets.add(original.mint, other_policy, other_invoice_key, 1),
+    outputs: [unrelated_output, ..original.outputs],
+  }
+  invoice_registry.mint(Register(current), test_policy, tx)
+}
+
+test audit_registration_rejects_stake_credential_or_divergent_datum() {
+  let current = test_available_datum()
+  let original = test_registration_transaction(current, 1, [test_buyer])
+  let output = test_registry_output(
+    current,
+    test_policy,
+    current.invoice_key,
+    1,
+  )
+  let alternate_outputs = [
+    Output {
+      ..output,
+      address: address.with_delegation_key(output.address, test_buyer),
+    },
+    Output {
+      ..output,
+      datum: InlineDatum(RegistryDatum { ..current, buyer: other_policy }),
+    },
+  ]
+  list.all(
+    alternate_outputs,
+    fn(alternate) {
+      let tx = Transaction { ..original, outputs: [alternate] }
+      !invoice_registry.mint(Register(current), test_policy, tx)
+    },
+  )
+}
+
+test audit_register_requires_inline_datum() fail {
+  let current = test_available_datum()
+  let original = test_registration_transaction(current, 1, [test_buyer])
+  let output = test_registry_output(
+    current,
+    test_policy,
+    current.invoice_key,
+    1,
+  )
+  let hashed = Output { ..output, datum: DatumHash(test_commitment) }
+  let tx = Transaction { ..original, outputs: [hashed] }
+  expect invoice_registry.mint(Register(current), test_policy, tx)
+}
+
+test audit_pledge_requires_inline_successor_datum() fail {
+  let current = test_available_datum()
+  let next = test_pledged_datum()
+  let original = test_spend_transaction(
+    current,
+    next,
+    test_policy,
+    test_policy,
+    [test_supplier, test_lender],
+  )
+  let output = test_registry_output(next, test_policy, next.invoice_key, 1)
+  let hashed = Output { ..output, datum: DatumHash(test_commitment) }
+  let tx = Transaction { ..original, outputs: [hashed] }
+  expect
+    invoice_registry.spend(
+      Some(current),
+      Pledge(test_lender),
+      test_reference(),
+      tx,
+    )
+}
+
+test audit_pledge_rejects_excess_input_tokens_and_full_address_change() {
+  let current = test_available_datum()
+  let next = test_pledged_datum()
+  let original = test_spend_transaction(
+    current,
+    next,
+    test_policy,
+    test_policy,
+    [test_supplier, test_lender],
+  )
+  let input = test_registry_output(current, test_policy, current.invoice_key, 1)
+  let extra_inputs = [
+    Output {
+      ..input,
+      value: assets.add(input.value, test_policy, current.invoice_key, 1),
+    },
+    Output {
+      ..input,
+      value: assets.add(input.value, test_policy, other_invoice_key, 1),
+    },
+  ]
+  let output = test_registry_output(next, test_policy, next.invoice_key, 1)
+  let changed = Output {
+    ..output,
+    address: address.with_delegation_key(output.address, test_buyer),
+  }
+  let moved = Transaction { ..original, outputs: [changed] }
+  and {
+    !invoice_registry.spend(
+      Some(current),
+      Pledge(test_lender),
+      test_reference(),
+      moved,
+    ),
+    list.all(
+      extra_inputs,
+      fn(candidate) {
+        let input = Input {
+          output_reference: test_reference(),
+          output: candidate,
+        }
+        let tx = Transaction { ..original, inputs: [input] }
+        !invoice_registry.spend(
+          Some(current),
+          Pledge(test_lender),
+          test_reference(),
+          tx,
+        )
+      },
+    ),
+  }
+}
+
+test audit_distinct_invoices_can_each_continue_in_one_transaction() {
+  let current = test_available_datum()
+  let next = test_pledged_datum()
+  let second = RegistryDatum { ..current, invoice_key: other_invoice_key }
+  let second_next = RegistryDatum { ..next, invoice_key: other_invoice_key }
+  let second_reference = OutputReference { ..test_reference(), output_index: 1 }
+  let second_input = Input {
+    output_reference: second_reference,
+    output: test_registry_output(second, test_policy, second.invoice_key, 1),
+  }
+  let original = test_spend_transaction(
+    current,
+    next,
+    test_policy,
+    test_policy,
+    [test_supplier, test_lender],
+  )
+  let tx = Transaction {
+    ..original,
+    inputs: [second_input, ..original.inputs],
+    outputs: [
+      test_registry_output(second_next, test_policy, second_next.invoice_key, 1),
+      ..original.outputs
+    ],
+  }
+  and {
+    invoice_registry.spend(
+      Some(current),
+      Pledge(test_lender),
+      test_reference(),
+      tx,
+    ),
+    invoice_registry.spend(
+      Some(second),
+      Pledge(test_lender),
+      second_reference,
+      tx,
+    ),
+  }
+}
+
+test audit_pledge_requires_input_asset_name_to_match_datum() fail {
+  let current = test_available_datum()
+  let next = test_pledged_datum()
+  let original = test_spend_transaction(
+    current,
+    next,
+    test_policy,
+    test_policy,
+    [test_supplier, test_lender],
+  )
+  let input = Input {
+    output_reference: test_reference(),
+    output: test_registry_output(current, test_policy, other_invoice_key, 1),
+  }
+  let tx = Transaction { ..original, inputs: [input] }
+  expect
+    invoice_registry.spend(
+      Some(current),
+      Pledge(test_lender),
+      test_reference(),
+      tx,
+    )
 }

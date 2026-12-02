@@ -1,0 +1,116 @@
+# P3 Phase 3 internal security review
+
+Reviewed the registry against the frozen [interfaces](../../docs/interfaces.md)
+sections 2, 3, 8 and 10. The review traced mint and spend authorization from the
+ledger-provided purpose and signatories to the policy, token, consumed output and
+successor datum. It compared the generated schema with the declared constructors
+and used local Aiken handler tests to check state pairs, field mutations, and
+transaction composition. This is an internal review. Ledger admission, actual
+witnesses and multi-transaction ordering require Preprod verification.
+
+## Findings register
+
+| ID | Severity | Component and finding | Evidence | Impact | Frozen spec | Mitigation | Owner | Resolution |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P3-01 | High | Mint authenticates consent from the buyer key in the datum. Organization identity and invoice-key uniqueness are external. | Source review and `validator_represents_buyer_and_api_uniqueness_trust` | Separate authenticated records for one key can each be pledged. | §§2, 3, 10 | Adopt the P2 registration controls below. A stronger on-chain uniqueness rule requires a team design decision. | P2 | Requires P2 implementation |
+| P3-02 | High | Mint and spend preserve exact registry-token policy, asset, placement and quantity. | Handler tests for mint quantity, extra assets, burns, successor identity, hashed datums, excess input tokens and double satisfaction | A failure would allow an unauthenticated or incorrectly continued record. | §3 | Preserve the token and inline datum in Mesh. Verify competing spends and context encoding on Preprod. | P3 | Verified not vulnerable |
+| P3-03 | High | Lifecycle, field immutability and recorded lender signatures hold at the handler boundary. | `audit_exact_spending_state_matrix`, signer omission tests, and financed-output mutation tests | A failure would allow a repeated pledge or financing-recipient reassignment. | §§3, 8 | Use ledger-required signers. Preserve the on-chain eligibility check in the Mesh pledge path. | P3 | Verified not vulnerable |
+| P3-04 | Medium | Externally batched actions can collide on the frozen event key. | `audit_distinct_invoices_can_each_continue_in_one_transaction` and the event example below | Deduplication by transaction and kind can lose a valid event. | §3 | Escalate ambiguous batches. Agree a replay identity and indexing contract. | P2 / P3 | Requires team decision |
+| P3-05 | Informational | Terminal outputs retain tokens and ADA indefinitely. | Closed and Cancelled are rejected as sources for every spend. | The output's full ADA balance, including minimum ADA, remains locked. | §3 | Budget the required minimum ADA and keep terminal records indexed. | P3 | Accepted design limitation |
+| P3-06 | Medium | Settlement and commitment proof interpretation belong to external systems. | Close checks the recorded lender and datum transition. Commitment validation checks byte length and continuity. | A close signature or commitment alone cannot establish bank settlement or a verified proof. | §§1–4 | P2 validates settlement. P4 supplies the commitment and proof verification. | P2 / P4 | Accepted design limitation |
+| P3-07 | Medium | Direct handler evaluation exercises synthetic transaction contexts. | The local suite uses transaction fixtures without full ledger validation. | Serialization, witness collection, contention and production-sized transaction limits remain unverified. | §§3, 8 | Exercise signed transactions, sequential and concurrent pledges, and representative context sizes on Preprod. | P3 | Requires Preprod verification |
+
+No confirmed in-scope validator defect required a logic change. The additions
+exercise existing validation rules. Distinct role keys require each matching
+signature. If role hashes coincide, one signature satisfies both memberships
+under the frozen rules. Unrelated signatures have no authority and may be
+present alongside the required signatures.
+
+## P2 handoff
+
+- Authenticate the registration request and authorize the buyer organization.
+  Derive the canonical invoice key on the server from the approved organization
+  identifier and normalized invoice number. Use the approved organization-to-key
+  mapping when signing or accepting a record. Any signer can consent as the
+  buyer of a datum bearing its own key. The script sees no organization record.
+- The real-world invoice is a business fact. The deterministic key identifies
+  the canonical inputs. A policy and asset name identify a fungible asset whose
+  supply can exceed one unit. A particular output reference identifies one UTxO.
+  That UTxO's lifecycle allows one pledge in its authenticated lineage.
+- Use a durable uniqueness constraint on the invoice key and reserve it
+  atomically across backend processes before signing or submitting. Hold the
+  reservation for submitted, pending, confirmed and terminal records. Track the
+  intended transaction ID and submission state durably, reconcile ambiguous
+  timeouts or restarts against chain/provider state, and retry the same signed
+  transaction where appropriate. Confirm that a failed or expired transaction
+  cannot subsequently confirm before authorizing a replacement. A process-local
+  lock or a lookup followed by an unguarded submit can admit competing requests.
+- For chain discovery, correlate the registry policy, invoice key, approved
+  buyer key and accepted registration lineage. If the observed records do not
+  uniquely match the authoritative lineage, surface the ambiguity.
+- Resolve settlement using P2's bank and slip workflow. Read the protected
+  lender identity from the confirmed registry datum for payment instructions.
+  Cardano authorizes the recipient identity in the record and the closing
+  transition. Execution and confirmation of a bank payment remain external.
+
+## Event collision and concurrency
+
+A transaction that pledges invoice A and invoice B can produce two independent
+successors and two `pledged` events with the same transaction ID. Replaying by
+`(txId, kind)` collapses these distinct events. `invoiceKey` and `entry.utxoRef`
+are available for diagnosis, but the frozen replay contract designates neither
+as a discriminator. Use one registry action per application-built transaction.
+External batches remain possible. On a collision, retain the records for
+reconciliation and raise the ambiguity before acknowledging the batch as
+indexed. The team could approve an identity based on the continuing output index
+or include an invoice key for batches with distinct invoice keys. The output
+index also distinguishes separate outputs sharing an invoice key when available.
+
+Sequential second pledges against the successor fail its state transition.
+Concurrent spends of the same output reference compete for one ledger input.
+Once the ledger consumes that input, the other transaction cannot consume it.
+Concurrent registrations create separate outputs and are governed by P2's
+durable reservation. Local handler tests verify the sequential state rule and
+per-input successor checks. Funded contention tests belong to Preprod.
+
+P4 continues to compute and interpret the opaque commitment, including fresh
+salt on amendments, and verifies proofs on Midnight. P2 should match a verified
+proof to the confirmed registry commitment.
+
+## Local execution measurements
+
+Representative Aiken test execution units from the pinned compiler. Values
+include test harness work and fixture construction. The batched row evaluates
+two handlers. These figures do not represent fees or confirmed Preprod
+performance.
+
+| Scenario | Memory units | CPU units |
+| --- | ---: | ---: |
+| Register | 224,374 | 76,772,220 |
+| Amend | 468,988 | 159,256,153 |
+| Pledge | 424,927 | 143,170,523 |
+| MarkDefaulted | 487,557 | 162,659,855 |
+| Close from Pledged | 493,530 | 164,380,915 |
+| Close from Defaulted | 500,959 | 167,883,235 |
+| Cancel | 491,262 | 165,838,417 |
+| Register with unrelated asset, output and signer | 296,340 | 96,825,475 |
+| Two independent pledges in one context | 931,205 | 311,896,124 |
+| Reject hashed pledge successor | 295,763 | 95,560,715 |
+
+The original registration and pledge fixtures match the Phase 2 measurements
+exactly. Mint scans outputs for the token. Spend resolves its own input and
+scans transaction inputs and outputs. As those lists grow, each invocation
+must inspect more values. Batched spends repeat this work. Actual context size
+and transaction limits still need measurement on Preprod.
+
+## Blueprint reproducibility
+
+Original and reviewed validator hash
+`a0e5aa37dedff28124083196c03f060731bffab473ba1827febad78c`.
+
+The starting blueprint and two regenerated builds matched byte for byte.
+Their SHA-256 checksum is
+`4125b45559707fd8d57606699efd53bac95324ea4b4d0413f9009b6e491873b3`.
+The purpose entries share the same compiled V3 script and have no parameters.
+The generated definitions confirm the datum field order, byte encoding and
+constructor indices documented in the [README](README.md).

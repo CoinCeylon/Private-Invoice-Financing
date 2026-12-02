@@ -27,7 +27,8 @@ quantity   = 1
 
 The token remains in exactly one successor at the same address for every
 transition, including terminal transitions. `Closed` and `Cancelled` records
-therefore remain visible and cannot be removed or recycled through this script.
+therefore remain discoverable. Their full ADA balance, including the minimum ADA
+required by the ledger, is permanently locked under the terminal-state rule.
 
 ## Public datum
 
@@ -170,7 +171,8 @@ later mint of another unit with the same asset name. Consequently:
 - P2 must serialize competing attempts for the same invoice key and reject an existing
   `invoiceKey`, including terminal entries;
 - the buyer registration key is trusted to authorize a given invoice only once;
-- organization-to-key ownership is established by P2, outside this script.
+- organization-to-key ownership is established by P2. The mint policy accepts
+  consent by the key named as buyer in the datum and has no organization mapping.
 
 This is the explicit trust assumption in `docs/interfaces.md` section 10. Full
 ledger-wide duplicate-registration prevention would require an incompatible
@@ -195,7 +197,9 @@ should construct one registry action per transaction. A third party can batch
 distinct invoice spends with the same action when each has its own successor.
 Such a transaction produces two records with the same event identity. General
 indexing of these external batches needs an agreed event identity before they
-can enter the frozen feed.
+can enter the frozen feed. The [security review and P2 handoff](SECURITY.md)
+cover durable registration reservations, submission reconciliation, and event
+identity options.
 
 P4 alone computes and interprets the opaque 32-byte commitment and verifies the
 minimum-value proof on Midnight. P2 supplies a fresh salt to P4 for amendments. This Cardano script only preserves those
@@ -229,6 +233,13 @@ and Aiken `v1.1.24`. The entries are
 There are no script parameters. The spend entry supplies the datum schema and
 each supported entry supplies its purpose-specific redeemer schema. Use the
 shared hash as both policy ID and enterprise payment script credential.
+The reviewed hash is `a0e5aa37dedff28124083196c03f060731bffab473ba1827febad78c`.
+Role authorization checks key membership. Coincident role hashes can be
+satisfied by one witness, and unrelated signers do not grant authority.
+
+Preprod verification must cover V3 serialization, real required-signature
+handling, sequential and competing pledges, event decoding, and execution
+limits with representative wallet inputs and outputs.
 
 ## Future Mesh integration
 
