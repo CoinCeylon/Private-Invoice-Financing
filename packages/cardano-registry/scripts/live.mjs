@@ -357,7 +357,20 @@ async function smoke() {
   }
 }
 
-const commands = { setup, readiness, verifyProvider, prepare, smoke };
+
+const commands = {
+  setup,
+  readiness,
+  "verify-provider": verifyProvider,
+  prepare,
+  smoke,
+};
+
 const command = process.argv[2];
-if (!commands[command]) stop("Usage: live.mjs <setup|readiness|verify-provider|prepare|smoke>");
+
+if (!Object.hasOwn(commands, command)) {
+  stop("Usage: live.mjs <setup|readiness|verify-provider|prepare|smoke>");
+}
+
 await commands[command]();
+
