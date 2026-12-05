@@ -19,7 +19,8 @@ export async function awaitTransactionConfirmation(
   for (;;) {
     let transaction;
     try {
-      transaction = await provider.fetchTransaction(txId);
+      const requestBudget = timeoutMs === 0 ? 1 : Math.max(1, deadline - Date.now());
+      transaction = await provider.fetchTransaction(txId, requestBudget);
     } catch (error) {
       if (error instanceof RegistryError) throw error;
       throw new RegistryError("provider-unavailable", "Transaction confirmation data is unavailable.");

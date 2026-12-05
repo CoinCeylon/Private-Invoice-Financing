@@ -46,10 +46,11 @@ export interface RegistryProvider {
   evaluate(cbor: string, inputs: UTxO[]): Promise<Omit<Action, "data">[]>;
   fetchLatestBlock?(): Promise<{ hash: string; height: number; slot: number }>;
   fetchAddressTransactions?(address: string, toBlock: number): Promise<AddressTransaction[]>;
-  fetchTransaction?(txHash: string): Promise<ChainTransaction | null>;
+  fetchTransaction?(txHash: string, timeoutMs?: number): Promise<ChainTransaction | null>;
   fetchTransactionIO?(txHash: string): Promise<TransactionIO | null>;
   fetchTransactionRedeemers?(txHash: string): Promise<TransactionRedeemer[]>;
   fetchTransactionCbor?(txHash: string): Promise<string | null>;
+  submitTx?(cbor: string, expectedTxId: string): Promise<string>;
   wait?(milliseconds: number): Promise<void>;
 }
 
@@ -101,15 +102,18 @@ type ProviderOptions = {
 export function blockfrostProvider(projectId: string, options: ProviderOptions = {}): RegistryProvider {
   const base = "https://cardano-preprod.blockfrost.io/api/v0/";
   const sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
-  async function request(path: string, body?: object, allowMissing = false): Promise<unknown> {
+  async function request(path: string, body?: object, allowMissing = false, timeoutMs = 20_000): Promise<unknown> {
     const read = body === undefined;
+    const deadline = Date.now() + Math.max(1, timeoutMs);
     for (let attempt = 0; attempt < (read ? 3 : 1); attempt++) {
       try {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
         const response = await fetch(base + path, {
           method: read ? "GET" : "POST",
           headers: { project_id: projectId, "Content-Type": "application/json" },
           body: read ? undefined : JSON.stringify(body),
-          signal: AbortSignal.timeout(20_000),
+          signal: AbortSignal.timeout(Math.max(1, Math.min(20_000, remaining))),
           redirect: "error",
         });
         if (allowMissing && response.status === 404) return null;
@@ -126,11 +130,15 @@ export function blockfrostProvider(projectId: string, options: ProviderOptions =
         const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : null;
         const dateDelay = retry && seconds === null ? Date.parse(retry) - Date.now() : Number.NaN;
         const delay = seconds !== null ? seconds * 1_000 : Number.isFinite(dateDelay) ? Math.max(0, dateDelay) : 100 * 2 ** attempt;
-        await sleep(Math.min(2_000, delay));
+        const retryRemaining = deadline - Date.now();
+        if (retryRemaining <= 0) break;
+        await sleep(Math.min(2_000, delay, retryRemaining));
       } catch (error) {
         if (error instanceof RegistryError) throw error;
         if (!read || attempt === 2) break;
-        await sleep(100 * 2 ** attempt);
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        await sleep(Math.min(100 * 2 ** attempt, remaining));
       }
     }
     throw new RegistryError("provider-unavailable", "The Cardano Preprod provider request failed.");
@@ -214,8 +222,8 @@ export function blockfrostProvider(projectId: string, options: ProviderOptions =
       }
       throw new RegistryError("provider-unavailable", "Address history exceeded the safe pagination limit.");
     },
-    async fetchTransaction(txHash) {
-      const value = await request(`txs/${txHash}`, undefined, true);
+    async fetchTransaction(txHash, timeoutMs) {
+      const value = await request(`txs/${txHash}`, undefined, true, timeoutMs);
       if (value === null) return null;
       const data = object(value, "Invalid transaction response.");
       if (data.hash !== txHash || typeof data.block !== "string" || !/^[0-9a-f]{64}$/.test(data.block) ||
@@ -286,6 +294,49 @@ export function blockfrostProvider(projectId: string, options: ProviderOptions =
         throw new RegistryError("provider-unavailable", "Invalid transaction CBOR response.");
       }
       return data.cbor;
+    },
+    async submitTx(cbor, expectedTxId) {
+      try {
+        const response = await fetch(base + "tx/submit", {
+          method: "POST",
+          headers: { project_id: projectId, "Content-Type": "application/cbor" },
+          body: Buffer.from(cbor, "hex"),
+          signal: AbortSignal.timeout(20_000),
+          redirect: "error",
+        });
+        if (response.ok) {
+          let txId: unknown;
+          try { txId = await response.json(); }
+          catch { throw new RegistryError("provider-unavailable", "The provider returned malformed submission data."); }
+          if (typeof txId !== "string" || !/^[0-9a-f]{64}$/.test(txId)) {
+            throw new RegistryError("provider-unavailable", "The provider returned malformed submission data.");
+          }
+          return txId;
+        }
+        const detail = await response.text().catch(() => "");
+        if (response.status === 401 || response.status === 402 || response.status === 403 ||
+            response.status === 418 || response.status === 429) {
+          throw new RegistryError("provider-unavailable", "The Preprod provider rejected submission access.");
+        }
+        if (/script|ValidationTagMismatch|Plutus/i.test(detail)) {
+          throw new RegistryError("script-rejected", "The registry validator rejected the submitted transaction.");
+        }
+        if (/BadInputs|UnknownInputs|already.?spent|UTxO.*not.?found/i.test(detail)) {
+          throw new RegistryError("not-found", "A submitted transaction input is no longer available.");
+        }
+        if (/FeeTooSmall|ValueNotConserved|collateral|Insufficient/i.test(detail)) {
+          throw new RegistryError("insufficient-funds", "The submitted transaction has insufficient fees, value or collateral.");
+        }
+        if (response.status >= 500) {
+          throw new RegistryError("submit-failed",
+            "Transaction submission outcome is uncertain; reconcile the original transaction ID.", expectedTxId);
+        }
+        throw new RegistryError("submit-failed", "The Preprod mempool rejected the signed transaction.");
+      } catch (error) {
+        if (error instanceof RegistryError) throw error;
+        throw new RegistryError("submit-failed",
+          "Transaction submission outcome is uncertain; reconcile the original transaction ID.", expectedTxId);
+      }
     },
     wait: sleep,
     async parameters() {

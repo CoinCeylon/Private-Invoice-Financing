@@ -4,9 +4,10 @@ The package implements the frozen `CardanoRegistry` transaction methods on
 Cardano Preprod using the reviewed Aiken Plutus V3 script and Mesh 1.9.1.
 `createCardanoRegistry` is the public factory. All transaction builders and the
 frozen read-side methods (`awaitConfirmation`, `getEntry` and `listEvents`) are
-implemented. `createDemoSigner` and `submit` remain fail closed while wallet
-and live-submission work is pending. Constructing an unsigned transaction does
-not change the registry state.
+implemented. `createDemoSigner` performs deterministic partial signing and
+`submit` verifies, assembles and sends the signed transaction to Blockfrost.
+Constructing or signing an unsigned transaction does not submit it or change
+registry state.
 
 ## Configuration and script
 
@@ -40,7 +41,10 @@ Plutus data. `queries.ts` holds the shared current and historical UTxO
 authentication rules. `events.ts` reconstructs event history and lineages.
 `confirmations.ts` implements bounded inclusion polling. `provider.ts`
 implements the Preprod Blockfrost query and evaluation boundary. `registry.ts`
-composes these pieces and builds a fresh Mesh transaction for every call. The
+composes these pieces and builds a fresh Mesh transaction for every call.
+`wallet.ts` derives a testnet account and returns vkey-only partial witness
+sets. `signing.ts` verifies and merges those witnesses without rebuilding the
+transaction body. The
 provider uses direct Blockfrost requests for
 address UTxOs because the installed Mesh provider converts address-query
 failures into empty arrays. Returning an empty array on a provider failure could
@@ -139,6 +143,115 @@ ADA balance and any unrelated assets in the successor output.
 without checking its lifecycle state in TypeScript. Ineligible pledges reach
 script evaluation. The Aiken validator decides eligibility.
 
+## Demo wallets and enterprise addresses
+
+`createDemoSigner(mnemonic)` uses Mesh 1.9.1's headless `AppWallet` on network
+ID 0. It derives account 0, external payment key 0 at
+`m/1852'/1815'/0'/0/0`. The returned `keyHash` is the payment verification-key
+hash and `address` is its testnet enterprise address. This exactly matches the
+enterprise funding address derived by the transaction builders. Base addresses
+from the same wallet are not queried for funding.
+
+Signer creation is network-free. `sign(tx)` validates the transaction ID and
+returns only a partial witness-set CBOR. Mnemonics and SDK errors containing
+secret input are never included in diagnostics. These server-held wallets are
+for the Preprod demo only; production custody and unrestricted signing APIs are
+out of scope.
+
+During submission, each public key is hashed and matched to the body-required
+signers, and each Ed25519 signature is verified over the immutable transaction
+body hash. Identical witnesses are deduplicated. Extra, conflicting, malformed,
+cross-transaction or missing witnesses fail closed. External witness sets may
+contain vkey witnesses only, so they cannot replace scripts, datums or
+redeemers. Assembly checks the original transaction ID, final serialized size,
+execution fee and minimum linear fee before submission.
+
+## Developer-controlled Preprod setup
+
+The following commands are explicit operations; none run during import, build,
+tests or factory construction.
+
+```bash
+# Generates buyer, supplier and lender wallets once. Mnemonics are written to
+# ignored .cardano-wallets/demo-wallets.json (directory 0700, file 0600).
+pnpm --filter @invoice-veil/cardano-registry wallet:setup
+
+export CARDANO_NETWORK=preprod
+export BLOCKFROST_PROJECT_ID=preprod_your_project_id
+
+# Read-only balances, usable UTxOs, protocol-derived fee/collateral bounds.
+pnpm --filter @invoice-veil/cardano-registry wallet:readiness
+```
+
+The setup command refuses to overwrite an existing credential file and prints
+only public key hashes and enterprise addresses. Alternatively configure the
+existing `CARDANO_BUYER_MNEMONIC`, `CARDANO_SUPPLIER_MNEMONIC` and
+`CARDANO_LENDER_A_MNEMONIC` variables through an approved secret store. Never
+put funded-wallet mnemonics or the Blockfrost project ID in tracked files or
+frontend configuration.
+
+Request valueless test ADA for each printed enterprise address from the
+[official Cardano testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet),
+selecting Preprod. A registry builder requires distinct funding and ADA-only
+collateral UTxOs. If a faucet payment leaves exactly one UTxO, the following
+explicit live command creates a protocol-sized self-output and change:
+
+```bash
+export CARDANO_LIVE_TEST=true
+pnpm --filter @invoice-veil/cardano-registry wallet:prepare -- buyer
+pnpm --filter @invoice-veil/cardano-registry wallet:prepare -- supplier
+pnpm --filter @invoice-veil/cardano-registry wallet:prepare -- lender
+```
+
+Readiness derives a conservative maximum fee and collateral amount from the
+current Preprod protocol parameters, plus the actual minimum ADA of an initial
+registry output. The real builder and Blockfrost evaluator remain authoritative.
+It reports a wallet ready only when a suitable collateral UTxO can be reserved
+without consuming all usable funding.
+
+## Submission and uncertainty
+
+`submit(tx, witnessSets)` accepts the frozen witness-set representation. It
+assembles the verified witnesses into the original Mesh transaction and sends
+the raw CBOR once to Blockfrost Preprod `/tx/submit`. Provider acceptance returns
+`{ txId, submittedAt }`; it is not confirmation and does not fabricate registry
+state. The provider-returned ID must equal the locally derived body ID.
+
+Authentication and rate-limit failures are `provider-unavailable`. Recognized
+script, spent-input, and fee/collateral failures map to `script-rejected`,
+`not-found`, and `insufficient-funds`. Other definite mempool rejections use
+`submit-failed`. Network errors and server failures are ambiguous because the
+provider may already have accepted the bytes; they use `submit-failed`, retain
+the original transaction ID in `detail`, and are never retried automatically.
+P2 must persist that ID before submission and reconcile it with
+`awaitConfirmation`, `getEntry`, and `listEvents` before authorizing a
+replacement.
+
+## Opt-in live smoke test
+
+After all three readiness entries report `ready: true`:
+
+```bash
+export CARDANO_NETWORK=preprod
+export BLOCKFROST_PROJECT_ID=preprod_your_project_id
+export CARDANO_LIVE_TEST=true
+export CARDANO_CONFIRMATION_TIMEOUT_MS=120000
+pnpm --filter @invoice-veil/cardano-registry preprod:smoke
+```
+
+The command verifies the reviewed blueprint, generates a unique synthetic key
+and opaque commitment, registers it, confirms and authenticates `Available`,
+pledges it with supplier+lender witnesses, confirms and authenticates
+`Pledged`, checks both events, and asks the actual provider evaluator to reject
+a second pledge. It never submits the known-invalid second pledge.
+
+Sanitized resumable manifests are stored under `.cardano-wallets/runs`. They
+contain public signer hashes, transaction IDs, fees, execution budgets, UTxO
+references, states and events—but no mnemonics or project ID. Set
+`CARDANO_SMOKE_MANIFEST` to an existing manifest inside that directory to
+reconcile a pending run. A `submitting` or unconfirmed transaction is queried,
+not automatically replaced or resubmitted.
+
 ## Errors and remaining work
 
 Invalid public values, malformed UTxOs and ambiguous authenticated records use
@@ -146,13 +259,13 @@ Invalid public values, malformed UTxOs and ambiguous authenticated records use
 collateral uses `insufficient-funds`. Provider, cost-model and blueprint failures
 use `provider-unavailable`. Recognized script evaluation failures use
 `script-rejected`. The frozen error union has no dedicated ambiguity or history
-integrity code, so `submit-failed` messages retain those distinctions. Live
-wallet signing and submission remain unavailable.
+integrity code, so `submit-failed` messages retain those distinctions.
 
 The offline suite uses real Mesh CBOR and the bundled Scalus Plutus evaluator
 for registration and every permitted transition. The Blockfrost adapter has
-mocked HTTP tests. Funded Preprod evaluation, wallet witness collection,
-network contention and exact production fee behavior still need verification.
+mocked HTTP tests. Local wallet witness collection and signed-CBOR assembly are
+tested, but funded Preprod evaluation, network contention and exact live fee
+behavior still need verification.
 Mocked Blockfrost tests are not live Preprod verification. External batches can
 create event identity collisions under the frozen `(txId, kind)` replay key.
 The builders issue one intended registry action per transaction. Historical
@@ -171,10 +284,14 @@ and reconcile pending, timed-out and confirmed submissions. The builder's
 existing-record lookup cannot enforce global uniqueness. P2 handles bank
 settlement and uses the confirmed registry lender for payment instructions.
 P2 must process every returned event in a slot before advancing its checkpoint
-and replay a rollback window so canonical-chain changes can be reconciled. The
-next submission phase must collect all business signatures plus the funding
-witness and submit the exact unsigned body. `signAndSubmit` in shared already
-defines the multi-party witness interface.
+and replay a rollback window so canonical-chain changes can be reconciled. For
+writes, P2 authenticates the request, validates its organization-to-key map,
+reserves registrations durably, obtains the P4 commitment, builds once, collects
+the exact required signers, persists the expected transaction ID, submits,
+awaits inclusion, then authenticates state and applies events idempotently.
+Mnemonic possession is not business authorization. Do not expose an unrestricted
+server signing endpoint. `signAndSubmit` in shared implements the frozen
+collection flow.
 
 ```ts
 const entry = await registry.getEntry(invoiceKey); // null only for genuine absence
@@ -201,8 +318,8 @@ pnpm --filter @invoice-veil/cardano-registry build
 pnpm --filter @invoice-veil/cardano-registry test
 ```
 
-These checks are offline and use mocked HTTP plus actual Mesh serialization and
-local Plutus evaluation. An optional live read-only Preprod check requires an
-already approved Preprod Blockfrost project ID and known public transaction or
-invoice identifiers. This phase performed no funded-wallet operation, signing,
-submission or live-network acceptance test.
+These checks are offline and use mocked HTTP, deterministic public fixture
+mnemonics, actual Mesh serialization, Ed25519 verification and local Plutus
+evaluation. They never submit to a real network. Phase 6 local implementation
+does not constitute Preprod acceptance; the developer-controlled smoke command
+must produce confirmed public transaction evidence before that status changes.

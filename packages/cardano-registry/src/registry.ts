@@ -9,6 +9,7 @@ import type { BuildParameters, RegistryProvider } from "./provider.js";
 import { uniqueRecord, toRegistryEntry, utxoRef as ref, validValue, valueFingerprint } from "./queries.js";
 import { listRegistryEvents } from "./events.js";
 import { awaitTransactionConfirmation } from "./confirmations.js";
+import { assembleSignedTransaction } from "./signing.js";
 
 const ada = (utxo: UTxO) => BigInt(utxo.output.amount.find(asset => asset.unit === "lovelace")?.quantity ?? "0");
 
@@ -207,7 +208,19 @@ export function createRegistry(script: RegistryScript, provider: RegistryProvide
     markDefaulted: key => operation(() => spend(key, "markDefaulted")),
     close: key => operation(() => spend(key, "close")),
     cancel: key => operation(() => spend(key, "cancel")),
-    submit: async () => unavailable(),
+    submit: (tx, witnessSets) => operation(async () => {
+      if (!provider.submitTx) {
+        throw new RegistryError("provider-unavailable", "The provider does not support transaction submission.");
+      }
+      const parameters = await fromProvider(() => provider.parameters());
+      validateParameters(parameters);
+      const signed = assembleSignedTransaction(tx, witnessSets, parameters);
+      const submitted = await fromProvider(() => provider.submitTx!(signed, tx.txId));
+      if (submitted !== tx.txId) {
+        throw new RegistryError("submit-failed", "The provider returned a different transaction ID.");
+      }
+      return { txId: tx.txId, submittedAt: new Date().toISOString() };
+    }),
     awaitConfirmation: (txId, timeoutMs) => awaitTransactionConfirmation(provider, txId, timeoutMs),
     getEntry: invoiceKey => operation(async () => {
       const record = await lookup(hex(invoiceKey, 32, "Invoice key"));

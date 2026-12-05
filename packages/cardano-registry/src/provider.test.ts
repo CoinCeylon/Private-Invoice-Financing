@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { RegistryError } from "@invoice-veil/shared";
 import { blockfrostProvider } from "./provider.js";
 
 function withFetch(handler: typeof fetch) {
@@ -161,5 +162,73 @@ test("Blockfrost parses transaction, UTxO, redeemer and CBOR evidence", async ()
     assert.equal(io?.outputs[0].input.outputIndex, 1);
     assert.equal((await adapter.fetchTransactionRedeemers!(txId))[0].data, "d87980");
     assert.equal(await adapter.fetchTransactionCbor!(txId), "00");
+  } finally { restore(); }
+});
+
+test("Blockfrost submits raw signed CBOR once to the Preprod endpoint", async () => {
+  const txId = "ab".repeat(32);
+  let calls = 0;
+  const restore = withFetch(async (url, options) => {
+    calls++;
+    assert.equal(String(url), "https://cardano-preprod.blockfrost.io/api/v0/tx/submit");
+    assert.equal(options?.method, "POST");
+    assert.equal((options?.headers as Record<string, string>)["Content-Type"], "application/cbor");
+    assert.equal(Buffer.from(options?.body as Buffer).toString("hex"), "820001");
+    return Response.json(txId);
+  });
+  try {
+    assert.equal(await blockfrostProvider("preprodSecretFixture").submitTx!("820001", txId), txId);
+    assert.equal(calls, 1);
+  } finally { restore(); }
+});
+
+test("Blockfrost maps definite submission failures without retrying or leaking credentials", async () => {
+  const txId = "ab".repeat(32);
+  const cases = [
+    [403, "invalid project", "provider-unavailable"],
+    [429, "rate limited", "provider-unavailable"],
+    [400, "ValidationTagMismatch script", "script-rejected"],
+    [400, "BadInputsUTxO", "not-found"],
+    [400, "FeeTooSmallUTxO", "insufficient-funds"],
+    [400, "Mempool rejected", "submit-failed"],
+  ] as const;
+  for (const [status, body, code] of cases) {
+    let calls = 0;
+    const restore = withFetch(async () => { calls++; return new Response(body, { status }); });
+    try {
+      await assert.rejects(blockfrostProvider("preprodSecretFixture").submitTx!("00", txId), error => {
+        assert.ok(error instanceof Error && "code" in error && error.code === code);
+        assert.doesNotMatch(error.message, /preprodSecretFixture/);
+        return true;
+      });
+      assert.equal(calls, 1);
+    } finally { restore(); }
+  }
+});
+
+test("Blockfrost reports network and server submission outcomes as ambiguous", async () => {
+  const txId = "ab".repeat(32);
+  for (const handler of [async () => { throw new TypeError("timeout"); },
+    async () => new Response("server error", { status: 503 })]) {
+    let calls = 0;
+    const restore = withFetch(async () => { calls++; return handler(); });
+    try {
+      await assert.rejects(blockfrostProvider("fixture").submitTx!("00", txId), error => {
+        assert.ok(error instanceof RegistryError);
+        assert.equal(error.code, "submit-failed");
+        assert.equal(error.detail, txId);
+        assert.match(error.message, /uncertain/);
+        return true;
+      });
+      assert.equal(calls, 1, "submission is never automatically retried");
+    } finally { restore(); }
+  }
+});
+
+test("Blockfrost rejects malformed successful submission responses", async () => {
+  const restore = withFetch(async () => Response.json({ tx: "not-a-hash" }));
+  try {
+    await assert.rejects(blockfrostProvider("fixture").submitTx!("00", "ab".repeat(32)),
+      { code: "provider-unavailable" });
   } finally { restore(); }
 });

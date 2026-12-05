@@ -19,6 +19,7 @@ witnesses and multi-transaction ordering require Preprod verification.
 | P3-05 | Informational | Terminal outputs retain tokens and ADA indefinitely. | Closed and Cancelled are rejected as sources for every spend. | The output's full ADA balance, including minimum ADA, remains locked. | §3 | Budget the required minimum ADA and keep terminal records indexed. | P3 | Accepted design limitation |
 | P3-06 | Medium | Settlement and commitment proof interpretation belong to external systems. | Close checks the recorded lender and datum transition. Commitment validation checks byte length and continuity. | A close signature or commitment alone cannot establish bank settlement or a verified proof. | §§1–4 | P2 validates settlement. P4 supplies the commitment and proof verification. | P2 / P4 | Accepted design limitation |
 | P3-07 | Medium | Direct handler evaluation exercises synthetic transaction contexts. | The local suite uses transaction fixtures without full ledger validation. | Serialization, witness collection, contention and production-sized transaction limits remain unverified. | §§3, 8 | Exercise signed transactions, sequential and concurrent pledges, and representative context sizes on Preprod. | P3 | Requires Preprod verification |
+| P3-08 | High | Server-held demo mnemonics can authorize public-chain transactions but do not establish backend-user business authority. | Phase 6 headless signer and submission flow | An unrestricted signing route could let an authenticated key be abused outside the approved workflow. | §§3, 8 | Store demo secrets server-side, validate P2 organization mappings and action authorization, and expose no general signing endpoint. | P2 / P3 | Local custody boundary documented; live review pending |
 
 No confirmed in-scope validator defect required a logic change. The additions
 exercise existing validation rules. Distinct role keys require each matching
@@ -97,6 +98,32 @@ not exactly-once delivery or finality. P2 must replay a rollback window and
 reconcile records if canonical Blockfrost results change. No confirmation depth
 is present in the frozen interface; `awaitConfirmation` reports observed block
 inclusion and slot only.
+
+## Phase 6 signing and submission controls
+
+The demo signer derives the CIP-1852 account-0 external payment key and matching
+testnet enterprise address without a network request. It returns a vkey-only
+partial witness set. Before assembly, the library independently hashes every
+public key, matches it to the body-required signer set, and verifies its Ed25519
+signature over the immutable transaction-body hash. Duplicate identical
+witnesses are harmless; extra, missing, conflicting, malformed and
+cross-transaction witnesses fail closed. The original Plutus V3 script,
+redeemers, datums, auxiliary data, transaction ID, size and fee are checked
+after assembly.
+
+Blockfrost submission sends the same signed CBOR once. It does not retry a POST.
+An HTTP/network failure can occur after acceptance, so the original transaction
+ID must be persisted before submission and reconciled through confirmation and
+authenticated reads. A replacement must not be authorized merely because the
+provider temporarily returns 404. Local tests cover witness and transport
+behavior, but no funded Preprod transaction was submitted during Phase 6
+implementation.
+
+Generated demo mnemonics live only in ignored, access-restricted local storage.
+The setup tool refuses overwrite and routine output contains public identity
+only. Public BIP-39 vectors are confined to offline tests and the live tooling
+explicitly rejects them. These controls are suitable for dedicated valueless
+Preprod demo wallets, not production key custody.
 
 P4 continues to compute and interpret the opaque commitment, including fresh
 salt on amendments, and verifies proofs on Midnight. P2 should match a verified

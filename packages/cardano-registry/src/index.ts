@@ -2,7 +2,8 @@ import { RegistryError } from "@invoice-veil/shared";
 import type { CardanoRegistry, Signer } from "@invoice-veil/shared";
 import { loadBlueprint } from "./blueprint.js";
 import { blockfrostProvider } from "./provider.js";
-import { createRegistry, unavailable } from "./registry.js";
+import { createRegistry } from "./registry.js";
+import { demoSigner } from "./wallet.js";
 
 export interface CardanoRegistryConfig {
   network: "preprod";
@@ -17,7 +18,6 @@ export function createCardanoRegistry(config: CardanoRegistryConfig): CardanoReg
   return createRegistry(loadBlueprint(), blockfrostProvider(config.blockfrostProjectId));
 }
 
-/** Demo signing is deferred to the wallet phase. */
-export async function createDemoSigner(_mnemonic: string): Promise<Signer> {
-  return unavailable();
+export async function createDemoSigner(mnemonic: string): Promise<Signer> {
+  return demoSigner(mnemonic);
 }
