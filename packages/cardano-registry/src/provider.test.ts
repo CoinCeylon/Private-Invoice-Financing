@@ -205,7 +205,7 @@ test("Blockfrost maps definite submission failures without retrying or leaking c
   const cases = [
     [403, "invalid project", "provider-unavailable"],
     [429, "rate limited", "provider-unavailable"],
-    [400, "ValidationTagMismatch script", "script-rejected"],
+    [400, "ValidationTagMismatch script", "provider-unavailable"],
     [400, "BadInputsUTxO", "not-found"],
     [400, "FeeTooSmallUTxO", "insufficient-funds"],
     [400, "Mempool rejected", "submit-failed"],
@@ -239,6 +239,34 @@ test("Blockfrost reports network and server submission outcomes as ambiguous", a
         return true;
       });
       assert.equal(calls, 1, "submission is never automatically retried");
+    } finally { restore(); }
+  }
+});
+
+test("Blockfrost submission classification requires structured phase-2 evidence", async () => {
+  const txId = "cd".repeat(32);
+  const cases = [
+    [400, "script service unavailable", "submit-failed"],
+    [400, "MissingRequiredScripts", "provider-unavailable"],
+    [400, "MissingRequiredSignatures", "missing-signature"],
+    [400, "ScriptExecutionFailure", "script-rejected"],
+    [500, "ScriptExecutionFailure from upstream", "submit-failed"],
+  ] as const;
+  for (const [status, body, code] of cases) {
+    let calls = 0;
+    const restore = withFetch(async () => { calls++; return new Response(body, { status }); });
+    try {
+      await assert.rejects(blockfrostProvider("opaque-submit-key").submitTx!("00", txId), error => {
+        assert.ok(error instanceof RegistryError);
+        assert.equal(error.code, code);
+        assert.doesNotMatch(error.message, /opaque-submit-key/);
+        if (status >= 500) {
+          assert.equal(error.detail, txId);
+          assert.match(error.message, /ambiguous|uncertain/);
+        }
+        return true;
+      });
+      assert.equal(calls, 1);
     } finally { restore(); }
   }
 });
@@ -425,6 +453,22 @@ test("Ogmios preserves structured error classes and bounded transient retries", 
   } finally { timeoutRestore(); }
 });
 
+test("Ogmios does not promote generic outer script text to phase-2 rejection", async () => {
+  const restore = withFetch(async (url, options) => {
+    if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+    const request = JSON.parse(String(options?.body));
+    return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id,
+      error: { code: "EvaluationFailure", message: "script backend unavailable" } });
+  });
+  try {
+    const provider = providerFromEnvironment({
+      CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+      CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-secret",
+    }, { sleep: async () => undefined });
+    await assert.rejects(provider.evaluate("820001", []), { code: "provider-unavailable" });
+  } finally { restore(); }
+});
+
 test("Ogmios rejects a non-Preprod Shelley genesis response", async () => {
   const restore = withFetch(async (url, options) => {
     if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
@@ -576,7 +620,7 @@ test("Demeter evaluation classifies failures, malformed responses and HTTP diagn
   const cases = [
     { body: { EvaluationFailure: { ScriptFailures: {} } }, status: 200, code: "script-rejected" },
     { body: { EvaluationFailure: { UnknownInputs: [] } }, status: 200, code: "not-found" },
-    { body: { message: "ValidationTagMismatch script failure" }, status: 400, code: "script-rejected" },
+    { body: { message: "ValidationTagMismatch script failure" }, status: 400, code: "provider-unavailable" },
     { body: { message: "BadInputsUTxO" }, status: 400, code: "not-found" },
     { body: { message: "unauthorized secret-eval-key 820001" }, status: 401, code: "provider-unavailable" },
     { body: { message: "missing" }, status: 404, code: "provider-unavailable" },

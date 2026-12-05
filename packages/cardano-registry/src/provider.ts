@@ -144,6 +144,51 @@ function diagnostic(value: string, secret?: string): string {
     .replace(/\s+/g, " ").trim().slice(0, 240);
 }
 
+type SubmissionClassification = {
+  code: "script-rejected" | "not-found" | "insufficient-funds" | "missing-signature" |
+    "provider-unavailable" | "submit-failed";
+  category: string;
+  definite: boolean;
+};
+
+/**
+ * Blockfrost/Demeter submission responses are not a stable error protocol. In
+ * particular, an HTTP 500 body containing the word "script" is not evidence
+ * of phase-2 failure. Keep the classifier deliberately narrow and let
+ * ambiguous responses retain the transaction id for reconciliation.
+ */
+function classifySubmission(status: number | undefined, detail: string): SubmissionClassification {
+  if (status === undefined) return { code: "submit-failed", category: "network", definite: false };
+  if (status >= 500 || status === 408) return { code: "submit-failed", category: status >= 500 ? "server" : "timeout", definite: false };
+  if (status === 401 || status === 402 || status === 403 || status === 418) {
+    return { code: "provider-unavailable", category: "authentication", definite: true };
+  }
+  if (status === 429) return { code: "provider-unavailable", category: "rate-limit", definite: true };
+
+  const text = detail.toLowerCase();
+  if (/badinputs(?:utxo)?|unknowninputs|unknownoutputreference|unknown output reference|already[\s_-]*spent|utxo[^\n]{0,32}not[\s_-]*found/.test(text)) {
+    return { code: "not-found", category: "missing-input", definite: true };
+  }
+  if (/missingrequiredsignatures|missing required signatures|missingvkeywitnesses|missing vkey witnesses|invalid signature/.test(text)) {
+    return { code: "missing-signature", category: "missing-signature", definite: true };
+  }
+  if (/feetoosmall|fee too small|valuenotconserved|value not conserved|collateral[^\n]{0,48}(?:too small|insufficient|invalid)|insufficient(?:funds|fee|collateral)|max tx size|maximum transaction size/.test(text)) {
+    return { code: "insufficient-funds", category: "fee-value-collateral", definite: true };
+  }
+  // These identifiers indicate a validator/Plutus phase-2 result, rather
+  // than merely mentioning a script in a transport error.
+  if (/scriptexecutionfailure|scriptfailures|plutus(?:v[123])?failure|validatorfailure|phase[\s-]*2[^\n]{0,24}(?:failure|failed|rejected)/.test(text)) {
+    return { code: "script-rejected", category: "phase-2-validator", definite: true };
+  }
+  if (/scriptintegrity(?:hash)?mismatch|missingrequiredscripts|missing required scripts|missingcostmodel|missing cost model|invalidcostmodel|invalid redeemer|missing redeemer|invalid execution budget|validationtagmismatch/.test(text)) {
+    return { code: "provider-unavailable", category: "transaction-integrity-or-context", definite: true };
+  }
+  if (/mempool|ledger rejected|transaction rejected|bad transaction/.test(text)) {
+    return { code: "submit-failed", category: "mempool-rejected", definite: true };
+  }
+  return { code: "submit-failed", category: "unknown-http", definite: false };
+}
+
 /**
  * Blockfrost transport for Mesh. Mesh 1.9.1's address-query adapter converts
  * every error to an empty array, which is unsafe for registration pre-checks.
@@ -308,10 +353,16 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
     }
     if (!response.ok) {
       const detail = diagnostic(text, credential);
-      if (/scriptfailures|validationtagmismatch|script\s+(?:failure|error|rejected)/i.test(text)) {
-        throw new RegistryError("script-rejected", "The registry validator rejected this transaction.", detail || undefined);
+      // HTTP 5xx (including a body that mentions a script) is transport or
+      // provider evidence, not proof of a validator result.
+      if (response.status >= 500 || response.status === 408 || response.status === 429 ||
+          /scriptexecutionfailure|scriptfailures|plutus(?:v[123])?failure|validatorfailure/.test(text.toLowerCase())) {
+        if (response.status < 500 && response.status !== 408 && response.status !== 429 &&
+            /scriptexecutionfailure|scriptfailures|plutus(?:v[123])?failure|validatorfailure/.test(text.toLowerCase())) {
+          throw new RegistryError("script-rejected", "The registry validator rejected this transaction.", detail || undefined);
+        }
       }
-      if (/unknowninputs|badinputs|unavailable\s+input/i.test(text)) {
+      if (/unknowninputs|unknownoutputreference|badinputs|unavailable\s+input/i.test(text)) {
         throw new RegistryError("not-found", "The provider could not resolve an evaluation input.", detail || undefined);
       }
       const retryAfter = response.headers.get("retry-after");
@@ -513,29 +564,31 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
           }
           return txId;
         }
-        const detail = await response.text().catch(() => "");
-        if (response.status === 401 || response.status === 402 || response.status === 403 ||
-            response.status === 418 || response.status === 429) {
-          throw new RegistryError("provider-unavailable", "The Preprod provider rejected submission access.");
-        }
-        if (/script|ValidationTagMismatch|Plutus/i.test(detail)) {
-          throw new RegistryError("script-rejected", "The registry validator rejected the submitted transaction.");
-        }
-        if (/BadInputs|UnknownInputs|already.?spent|UTxO.*not.?found/i.test(detail)) {
-          throw new RegistryError("not-found", "A submitted transaction input is no longer available.");
-        }
-        if (/FeeTooSmall|ValueNotConserved|collateral|Insufficient/i.test(detail)) {
-          throw new RegistryError("insufficient-funds", "The submitted transaction has insufficient fees, value or collateral.");
-        }
-        if (response.status >= 500) {
+        const rawDetail = await response.text().catch(() => "");
+        const detail = diagnostic(rawDetail, credential);
+        const classification = classifySubmission(response.status, rawDetail);
+        const outcome = classification.definite ? "definite" : "ambiguous";
+        const context = `provider=${provider} status=${response.status} category=${classification.category} outcome=${outcome} ledger=${expectedTxId}`;
+        if (!classification.definite) {
           throw new RegistryError("submit-failed",
-            "Transaction submission outcome is uncertain; reconcile the original transaction ID.", expectedTxId);
+            `Transaction submission outcome is uncertain; reconcile the original transaction ID (${context}${detail ? ` detail=${detail}` : ""}).`, expectedTxId);
         }
-        throw new RegistryError("submit-failed", "The Preprod mempool rejected the signed transaction.");
+        const message = classification.code === "script-rejected"
+          ? "The registry validator rejected the submitted transaction."
+          : classification.code === "not-found"
+            ? "A submitted transaction input is no longer available."
+            : classification.code === "insufficient-funds"
+              ? "The submitted transaction has insufficient fees, value or collateral."
+              : classification.code === "missing-signature"
+                ? "The submitted transaction is missing a required signature."
+                : classification.code === "provider-unavailable"
+                  ? "The provider rejected the transaction context or integrity checks."
+                  : "The Preprod mempool rejected the signed transaction.";
+        throw new RegistryError(classification.code, `${message} (${context}${detail ? ` detail=${detail}` : ""}).`, detail || expectedTxId);
       } catch (error) {
         if (error instanceof RegistryError) throw error;
         throw new RegistryError("submit-failed",
-          "Transaction submission outcome is uncertain; reconcile the original transaction ID.", expectedTxId);
+          "Transaction submission outcome is uncertain; reconcile the original transaction ID (provider=unknown category=network outcome=ambiguous).", expectedTxId);
       }
     },
     wait: sleep,

@@ -391,12 +391,16 @@ the raw CBOR once to the selected Preprod `/tx/submit`. Provider acceptance retu
 `{ txId, submittedAt }`; it is not confirmation and does not fabricate registry
 state. The provider-returned ID must equal the locally derived body ID.
 
-Authentication and rate-limit failures are `provider-unavailable`. Recognized
-script, spent-input, and fee/collateral failures map to `script-rejected`,
-`not-found`, and `insufficient-funds`. Other definite mempool rejections use
-`submit-failed`. Network errors and server failures are ambiguous because the
-provider may already have accepted the bytes; they use `submit-failed`, retain
-the original transaction ID in `detail`, and are never retried automatically.
+Authentication and rate-limit failures are `provider-unavailable`. Only
+structured phase-2 execution evidence maps to `script-rejected`; validation
+tag mismatches, missing scripts/cost models/redeemers and missing signatures
+remain provider or authorization failures. Spent-input and fee/collateral
+failures map to `not-found` and `insufficient-funds`. Other definite mempool
+rejections use `submit-failed`. Network errors, HTTP 408 and server failures
+are ambiguous because the provider may already have accepted the bytes; they
+use `submit-failed`, retain the original transaction ID in `detail`, and are
+never retried automatically. Submission diagnostics include only bounded
+provider/status/category/outcome context and sanitized detail.
 P2 must persist that ID before submission and reconcile it with
 `awaitConfirmation`, `getEntry`, and `listEvents` before authorizing a
 replacement.
@@ -405,12 +409,12 @@ replacement.
 
 Phase 6B funding distribution has been confirmed by the developer. Phase 6C
 then exposed a Demeter evaluator incompatibility during the live smoke path;
-the current Phase 6C.1 and 6C.2 evaluator adapters are covered offline, while a fresh
-read-only Ogmios evaluator check remains the next live verification. The existing
-failed smoke manifest now records a confirmed registration and no pledge
-transaction. Preserve it and reconcile it through read-only queries; do not
-create a replacement registration. An approved continuation may resume the
-pledge stage only after the Ogmios diagnostic succeeds.
+the current Phase 6C.1, 6C.2 and 6C.3 adapters are covered offline, while a
+fresh read-only provider/evaluator check remains the next live verification.
+The existing smoke manifest records a confirmed registration and a recorded
+pledge submission attempt without pledge confirmation. Preserve it and
+reconcile it through read-only queries; do not create a replacement
+registration or automatically resubmit the pledge.
 
 After all three readiness entries report `ready: true`:
 
@@ -429,6 +433,27 @@ and opaque commitment, registers it, confirms and authenticates `Available`,
 pledges it with supplier+lender witnesses, confirms and authenticates
 `Pledged`, checks both events, and asks the actual provider evaluator to reject
 a second pledge. It never submits the known-invalid second pledge.
+
+For a recorded pledge attempt, use the read-only diagnostic instead of smoke:
+
+```bash
+export CARDANO_SMOKE_MANIFEST=.cardano-wallets/runs/<recorded-run>.json
+pnpm --filter @invoice-veil/cardano-registry preprod:diagnose-pledge
+```
+
+The diagnostic decodes the exact recorded unsigned CBOR, checks its local body
+hash against the recorded ID, reports inputs/reference/collateral overlap,
+fee, validity, redeemers and encoded budgets, fetches current input evidence,
+re-evaluates through the selected evaluator, and compares current registry
+state. It never signs, submits, funds, creates a replacement transaction or
+writes the manifest. A provider 404 is not proof that an ambiguous submission
+was rejected; wait for the bounded confirmation/reconciliation result.
+
+Smoke recovery keeps registration and pledge status independently. A confirmed
+pledge is idempotently skipped. A pledge ID without confirmation is treated as
+ambiguous and only the original transaction is reconciled. Building or
+submitting a replacement requires an explicit operator recovery decision after
+the diagnostic establishes that the original cannot confirm.
 
 Sanitized resumable manifests are stored under `.cardano-wallets/runs`. They
 contain public signer hashes, transaction IDs, fees, execution budgets, UTxO

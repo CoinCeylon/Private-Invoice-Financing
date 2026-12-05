@@ -264,6 +264,9 @@ Names are fixed; values go only in your local `.env` (never committed). Testnet 
 | `OGMIOS_API_KEY` | P3 | independent Ogmios `dmtr-api-key` credential, used only when `CARDANO_EVALUATOR=ogmios` |
 | `BLOCKFROST_PROJECT_ID` | P2, P3 | legacy Preprod key, used only with `CARDANO_PROVIDER=blockfrost` |
 | `CARDANO_SUPPLIER_MNEMONIC`, `CARDANO_BUYER_MNEMONIC`, `CARDANO_LENDER_A_MNEMONIC`, `CARDANO_LENDER_B_MNEMONIC` | P3, API | demo test wallets (D2) |
+| `CARDANO_LIVE_TEST` | P3 | must remain `false` unless an explicitly approved live Preprod command is being run |
+| `CARDANO_CONFIRMATION_TIMEOUT_MS` | P3 | bounded confirmation/reconciliation timeout, default `120000` |
+| `CARDANO_SMOKE_MANIFEST` | P3 | optional manifest under `.cardano-wallets/runs`; required by read-only pledge diagnosis and smoke reconciliation |
 | `MIDNIGHT_PROOF_SERVER_URL` | P4 | `http://localhost:6300` (`http://proof-server:6300` in the dev container) |
 | `MIDNIGHT_INDEXER_URL`, `MIDNIGHT_NODE_URL` | P4 | Midnight testnet endpoints |
 | `MIDNIGHT_WALLET_SEED` | P4, API | supplier's Midnight test wallet (D3) |

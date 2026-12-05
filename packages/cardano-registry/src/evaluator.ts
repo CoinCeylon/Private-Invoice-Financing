@@ -76,18 +76,33 @@ function retryDelay(response: Response, attempt: number): number {
 
 function classifyRpcError(value: unknown): { code: "script-rejected" | "not-found" | "provider-unavailable"; category: string } {
   const data = object(value, "The Ogmios JSON-RPC error is malformed.");
-  const nested = data.data;
-  const text = JSON.stringify({ code: data.code, message: data.message, data: nested }).toLowerCase();
-  if (/scriptexecutionfailure|script.?failure|validation.?failure|script.?rejected/.test(text)) {
+  const identifiers: string[] = [];
+  const collect = (entry: unknown, depth = 0): void => {
+    if (depth > 4 || entry === null || entry === undefined) return;
+    if (typeof entry === "string") {
+      if (/^[A-Za-z][A-Za-z0-9_/-]{2,80}$/.test(entry)) identifiers.push(entry.toLowerCase());
+      return;
+    }
+    if (typeof entry !== "object") return;
+    for (const [key, item] of Object.entries(entry as Record<string, unknown>)) {
+      if (/^(code|error|failure|kind|type|reason|tag|validator|purpose|message)$/i.test(key)) collect(item, depth + 1);
+      else if (key === "data" || key === "details" || key === "failures") collect(item, depth + 1);
+    }
+  };
+  collect(data);
+  const text = identifiers.join(" ");
+  // Only exact Ogmios/ledger failure identifiers are phase-2 evidence. A
+  // generic outer error whose message happens to mention a script is not.
+  if (/(?:script(?:execution)?failure|scriptfailures|plutus(?:v[123])?failure|validatorfailure|phase2(?:failure|validation))/.test(text)) {
     return { code: "script-rejected", category: "script-rejection" };
   }
-  if (/unknowninputs|unknownoutputreference|unknown.?input|already.?spent|spent.?input/.test(text)) {
+  if (/(?:unknowninputs|unknownoutputreference|unknownoutputreferences|alreadyspent|spentinput)/.test(text)) {
     return { code: "not-found", category: "missing-input" };
   }
-  if (/unsupportedera|incompatibleera|deseriali[sz]ation|malformed|cannotcreateevaluationcontext|invalidtransaction/.test(text)) {
+  if (/(?:unknowntransaction|missingdatum|missingredeemer|missingrequiredscripts|missingcostmodel|invalidcostmodel|cannotcreateevaluationcontext|unsupportedera|incompatibleera|deseriali[sz]ation|malformed|invalidtransaction|invalidexecutionbudget)/.test(text)) {
     return { code: "provider-unavailable", category: "invalid-transaction" };
   }
-  if (/notenoughsynced|node.?tip.?too.?old|not.?synced/.test(text)) {
+  if (/(?:notenoughsynced|nodetiptoo old|nodetiptoo.?old|notsynced|not-synchronized)/.test(text.replace(/\s+/g, ""))) {
     return { code: "provider-unavailable", category: "node-unsynchronized" };
   }
   return { code: "provider-unavailable", category: "unknown-evaluation" };

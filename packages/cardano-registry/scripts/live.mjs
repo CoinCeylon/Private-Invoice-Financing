@@ -9,6 +9,7 @@ import { encodeDatum } from "../dist/encoding.js";
 import { providerFromEnvironment } from "../dist/provider.js";
 import { createRegistry } from "../dist/registry.js";
 import { buildDistribution } from "../dist/distribution.js";
+import { canSubmitPledge, normalizeRecoveryState } from "../dist/recovery.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const WALLET_DIR = path.join(ROOT, ".cardano-wallets");
@@ -253,9 +254,177 @@ function transactionMetrics(tx) {
   };
 }
 
+function stringifyCst(value) {
+  try {
+    if (value === undefined || value === null) return undefined;
+    return typeof value.toString === "function" ? value.toString() : String(value);
+  } catch { return undefined; }
+}
+
+function cstRefs(collection) {
+  try {
+    return [...(collection?.values?.() ?? [])].map(input => {
+      const txHash = stringifyCst(input.transactionId?.() ?? input.txId?.());
+      const outputIndex = stringifyCst(input.index?.() ?? input.outputIndex?.());
+      return txHash && outputIndex !== undefined ? `${txHash}#${outputIndex}` : "unverified";
+    });
+  } catch { return "unverified"; }
+}
+
+function optionalBodyValue(body, method) {
+  try { return typeof body?.[method] === "function" ? body[method]() : undefined; } catch { return undefined; }
+}
+
+function decodedPledgeEvidence(cbor, recordedTxId, script) {
+  const decoded = cst.deserializeTx(cbor);
+  const body = decoded.body();
+  const witnesses = decoded.witnessSet();
+  const redeemers = witnesses.redeemers?.()?.values?.() ?? [];
+  const budgets = [...redeemers].map(redeemer => ({
+    purpose: stringifyCst(redeemer.tag?.()) ?? "unverified",
+    index: stringifyCst(redeemer.index?.()) ?? "unverified",
+    memory: stringifyCst(redeemer.exUnits?.().mem?.()) ?? "unverified",
+    steps: stringifyCst(redeemer.exUnits?.().steps?.()) ?? "unverified",
+  }));
+  const inputRefs = cstRefs(body.inputs?.());
+  const collateralRefs = cstRefs(optionalBodyValue(body, "collateral"));
+  const referenceRefs = cstRefs(optionalBodyValue(body, "referenceInputs"));
+  const inputSet = new Set(Array.isArray(inputRefs) ? inputRefs : []);
+  const collateralSet = new Set(Array.isArray(collateralRefs) ? collateralRefs : []);
+  const overlap = [...inputSet].filter(ref => collateralSet.has(ref));
+  let scriptIntegrityHash = "unverified";
+  try { scriptIntegrityHash = stringifyCst(optionalBodyValue(body, "scriptIntegrityHash")) ?? "unverified"; } catch { /* optional by era */ }
+  const validity = {
+    start: stringifyCst(optionalBodyValue(body, "validityStartInterval")) ?? "unverified",
+    ttl: stringifyCst(optionalBodyValue(body, "ttl")) ?? "unverified",
+  };
+  const outputs = (() => {
+    try {
+      return [...(body.outputs?.().values?.() ?? [])].map(output => {
+        const core = output.toCore?.();
+        const address = core?.address ?? stringifyCst(output.address?.()) ?? "unverified";
+        const amounts = core?.value?.coins !== undefined ? [{ unit: "lovelace", quantity: String(core.value.coins) }] : "unverified";
+        return { address, amounts, registry: address === script.address };
+      });
+    } catch { return "unverified"; }
+  })();
+  const fee = stringifyCst(body.fee?.()) ?? "unverified";
+  return {
+    bodyHash: resolveTxHash(cbor), recordedTxId,
+    bodyHashMatchesRecordedTxId: resolveTxHash(cbor) === recordedTxId,
+    sizeBytes: Buffer.from(cbor, "hex").length,
+    fee,
+    inputs: inputRefs,
+    collateral: collateralRefs,
+    referenceInputs: referenceRefs,
+    inputCollateralOverlap: overlap,
+    outputs,
+    redeemers: budgets,
+    scriptVersion: "Plutus V3 (reviewed blueprint)", scriptIdentity: script.policyId,
+    scriptIntegrityHash, scriptIntegrityVerification: "unverified",
+    validity,
+  };
+}
+
+async function diagnosePledge() {
+  requirePreprod(false);
+  const configuredManifest = process.env.CARDANO_SMOKE_MANIFEST;
+  if (!configuredManifest) stop("CARDANO_SMOKE_MANIFEST must point to the recorded smoke manifest.");
+  const manifestFile = path.resolve(configuredManifest);
+  if (!manifestFile.startsWith(RUN_DIR + path.sep)) stop("Smoke manifests must remain inside .cardano-wallets/runs.");
+  const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
+  const { script, checksum } = await blueprintIdentity();
+  validateSmokeManifest(manifest, script, checksum);
+  if (typeof manifest.pledgeTxId !== "string" || !manifest.pledgeUnsigned?.cbor) {
+    stop("The smoke manifest does not contain an exact recorded unsigned pledge transaction.");
+  }
+  const provider = providerFromEnvironment(process.env);
+  const evaluatorNetwork = await provider.verifyNetwork?.();
+  const registry = createRegistry(script, provider);
+  const evidence = decodedPledgeEvidence(manifest.pledgeUnsigned.cbor, manifest.pledgeTxId, script);
+  const refs = [...new Set([...(Array.isArray(evidence.inputs) ? evidence.inputs : []),
+    ...(Array.isArray(evidence.collateral) ? evidence.collateral : [])])];
+  const ledgerInputs = [];
+  const availability = [];
+  for (const ref of refs) {
+    const match = /^(\S+)#(\d+)$/.exec(ref);
+    if (!match) continue;
+    const rows = await provider.fetchUTxOs(match[1], Number(match[2]));
+    availability.push({ ref, available: rows.length > 0 });
+    ledgerInputs.push(...rows);
+  }
+  let evaluation;
+  try {
+    evaluation = await provider.evaluate(manifest.pledgeUnsigned.cbor, ledgerInputs);
+  } catch (error) {
+    evaluation = { error: { code: error?.code ?? "provider-unavailable", category: error?.message ?? "evaluation failed" } };
+  }
+  const encodedBudgets = Array.isArray(evidence.redeemers) ? evidence.redeemers.map(item => ({
+    purpose: item.purpose, index: item.index, memory: item.memory, steps: item.steps,
+  })) : "unverified";
+  const budgetComparison = (() => {
+    if (!Array.isArray(encodedBudgets) || !Array.isArray(evaluation)) return "unverified";
+    const current = evaluation.map(item => ({
+      purpose: item.tag, index: String(item.index), memory: String(item.budget?.mem), steps: String(item.budget?.steps),
+    }));
+    const normalize = value => String(value).toLowerCase().replace(/^\[object object\]$/, "unverified").replace(/^spend$/, "spend").replace(/^mint$/, "mint");
+    const expected = encodedBudgets.map(item => ({ purpose: normalize(item.purpose), index: String(item.index), memory: String(item.memory), steps: String(item.steps) }));
+    const actual = current.map(item => ({ ...item, purpose: normalize(item.purpose) }));
+    return { matches: expected.length === actual.length && expected.every(item => actual.some(candidate =>
+      candidate.purpose === item.purpose && candidate.index === item.index && candidate.memory === item.memory && candidate.steps === item.steps)),
+      encoded: expected, current: actual };
+  })();
+  const entry = await registry.getEntry(manifest.invoiceKey).catch(() => null);
+  const recordedIo = provider.fetchTransactionIO ? await provider.fetchTransactionIO(manifest.pledgeTxId).catch(() => null) : null;
+  const parameters = await provider.parameters();
+  const feeBound = evidence.fee === "unverified" ? "unverified" :
+    (BigInt(parameters.protocol.minFeeA) * BigInt(evidence.sizeBytes) + BigInt(parameters.protocol.minFeeB)).toString();
+  const registryOutput = recordedIo?.outputs?.find(output => output.output.address === script.address);
+  const registryAda = registryOutput?.output.amount?.find(asset => asset.unit === "lovelace")?.quantity;
+  console.log(JSON.stringify({
+    mode: "read-only", network: "preprod", provider: process.env.CARDANO_PROVIDER,
+    evaluator: provider.evaluatorName, evaluatorNetwork, manifest: manifestFile,
+    reviewedIdentity: { validatorHash: script.policyId, blueprintSha256: checksum, scriptAddress: script.address },
+    transaction: evidence,
+    ledger: { inputAvailability: availability, recordedTransactionIndexed: Boolean(recordedIo),
+      registryEntry: entry ? { state: entry.state, utxoRef: entry.utxoRef, commitment: entry.commitment,
+        supplier: entry.supplier, buyer: entry.buyer, lender: entry.lender ?? null } : null },
+    signers: { supplier: manifest.signers.supplier, lender: manifest.signers.lender },
+    evaluation: { encodedBudgets, current: evaluation, budgetComparison },
+    limits: { fee: evidence.fee, minimumFeeBound: feeBound,
+      recordedRegistryOutputLovelace: registryAda ?? "unverified", outputMinAda: "unverified", tokenConservation: "unverified" },
+    conclusion: "Read-only evidence only; no exact root cause is claimed without a definite ledger/provider result.",
+  }, null, 2));
+}
+
 async function writeManifest(file, manifest) {
   await mkdir(RUN_DIR, { recursive: true, mode: 0o700 });
   await writeFile(file, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
+}
+
+function validateSmokeManifest(manifest, script, checksum, signers) {
+  if (!manifest || manifest.network !== "preprod" || manifest.provider !== process.env.CARDANO_PROVIDER ||
+      manifest.validatorHash !== script.policyId || manifest.blueprintSha256 !== checksum ||
+      manifest.scriptAddress !== script.address || typeof manifest.invoiceKey !== "string" ||
+      typeof manifest.commitment !== "string") {
+    stop("The smoke manifest does not match the configured Preprod provider, reviewed blueprint or script address.");
+  }
+  if (!manifest.signers || Object.values(manifest.signers).some(keyHash => typeof keyHash !== "string" || !/^[0-9a-f]{56}$/.test(keyHash))) {
+    stop("The smoke manifest signer identities do not match the configured demo wallets.");
+  }
+  if (signers) {
+    const expected = { buyer: signers.buyer.keyHash, supplier: signers.supplier.keyHash, lender: signers.lender.keyHash };
+    if (Object.entries(expected).some(([role, keyHash]) => manifest.signers[role] !== keyHash)) {
+      stop("The smoke manifest signer identities do not match the configured demo wallets.");
+    }
+  }
+}
+
+function recordAttempt(manifest, stage, error, txId) {
+  const history = Array.isArray(manifest.attemptHistory) ? manifest.attemptHistory : [];
+  history.push({ stage, at: new Date().toISOString(), ...(txId ? { txId } : {}),
+    code: error?.code ?? "tool-error", message: error?.message ?? "Unknown live-test failure" });
+  manifest.attemptHistory = history.slice(-20);
 }
 
 function distributionManifest(plan, providerName, addresses) {
@@ -438,23 +607,27 @@ async function smoke() {
       scriptAddress: script.address, invoiceKey: randomBytes(32).toString("hex"),
       commitment: randomBytes(32).toString("hex"),
       signers: Object.fromEntries(Object.entries(signers).map(([role, signer]) => [role, signer.keyHash])),
-      status: "created",
+      status: "created", registrationStatus: "not-built", pledgeStatus: "not-built",
     };
     await writeManifest(manifestFile, manifest);
   }
+  validateSmokeManifest(manifest, script, checksum, signers);
+  let recovery = normalizeRecoveryState(manifest);
   const registry = createRegistry(script, provider);
   try {
     let entry = await registry.getEntry(manifest.invoiceKey);
-    if (!manifest.registrationTxId) {
+    if (!manifest.registrationTxId && recovery.registrationStatus === "not-built") {
       if (entry) stop("The synthetic invoice key already exists; do not reuse this run manifest.");
       const tx = await registry.register({ invoiceKey: manifest.invoiceKey, commitment: manifest.commitment,
         supplier: signers.supplier.keyHash, buyer: signers.buyer.keyHash });
       Object.assign(manifest, { registrationTxId: tx.txId, registration: transactionMetrics(tx),
-        registrationUnsigned: tx, status: "registration-built" });
+        registrationUnsigned: tx, registrationStatus: "built", status: "registration-built" });
       await writeManifest(manifestFile, manifest);
+      recovery = normalizeRecoveryState(manifest);
     }
-    if (manifest.status === "registration-built") {
+    if (recovery.registrationStatus === "built") {
       manifest.status = "registration-submitting";
+      manifest.registrationStatus = "submitted";
       await writeManifest(manifestFile, manifest);
       await submitBuilt(registry, manifest.registrationUnsigned, [signers.buyer]);
       manifest.status = "registration-submitted";
@@ -464,23 +637,39 @@ async function smoke() {
     entry = await registry.getEntry(manifest.invoiceKey);
     if (!entry || entry.state !== "Available" || entry.commitment !== manifest.commitment) stop("Confirmed registration state is inconsistent.");
     manifest.availableUtxoRef = entry.utxoRef;
-    manifest.status = "registration-confirmed";
+    manifest.registrationStatus = "confirmed";
+    if (!manifest.pledgeTxId) manifest.status = "registration-confirmed";
     await writeManifest(manifestFile, manifest);
 
-    if (!manifest.pledgeTxId) {
+    recovery = normalizeRecoveryState(manifest);
+    if (!manifest.pledgeTxId && recovery.pledgeStatus === "not-built") {
       const tx = await registry.pledge(manifest.invoiceKey, signers.lender.keyHash);
       Object.assign(manifest, { pledgeTxId: tx.txId, pledge: transactionMetrics(tx),
-        pledgeUnsigned: tx, status: "pledge-built" });
+        pledgeUnsigned: tx, pledgeStatus: "built", status: "pledge-built" });
       await writeManifest(manifestFile, manifest);
+      recovery = normalizeRecoveryState(manifest);
     }
-    if (manifest.status === "pledge-built") {
+    const pledgeSubmission = canSubmitPledge(recovery);
+    if (!pledgeSubmission.allowed && pledgeSubmission.reason === "pledge-submission-ambiguous") {
+      // Reconcile the exact recorded pledge only. A missing confirmation is
+      // never permission to build or submit a replacement transaction.
+      manifest.pledgeConfirmation = await confirmationOrStop(registry, manifest.pledgeTxId, timeout);
+      manifest.pledgeStatus = "confirmed";
+    } else if (recovery.pledgeStatus === "built") {
       manifest.status = "pledge-submitting";
+      manifest.pledgeStatus = "submitted";
       await writeManifest(manifestFile, manifest);
       await submitBuilt(registry, manifest.pledgeUnsigned, [signers.supplier, signers.lender]);
       manifest.status = "pledge-submitted";
       await writeManifest(manifestFile, manifest);
     }
-    manifest.pledgeConfirmation = await confirmationOrStop(registry, manifest.pledgeTxId, timeout);
+    if (recovery.pledgeStatus === "confirmed") {
+      // Confirmed pledges are idempotently reconciled and never submitted again.
+      manifest.pledgeConfirmation ??= { confirmed: true, txId: manifest.pledgeTxId };
+    } else if (manifest.pledgeStatus !== "confirmed") {
+      manifest.pledgeConfirmation = await confirmationOrStop(registry, manifest.pledgeTxId, timeout);
+      manifest.pledgeStatus = "confirmed";
+    }
     entry = await registry.getEntry(manifest.invoiceKey);
     if (!entry || entry.state !== "Pledged" || entry.lender !== signers.lender.keyHash ||
         entry.commitment !== manifest.commitment) stop("Confirmed pledge state is inconsistent.");
@@ -502,6 +691,7 @@ async function smoke() {
     if (!unchanged || unchanged.utxoRef !== entry.utxoRef || unchanged.state !== "Pledged") {
       stop("The Pledged registry record changed after rejected evaluation.");
     }
+    manifest.pledgeStatus = "confirmed";
     manifest.status = "passed";
     await writeManifest(manifestFile, manifest);
     console.log(JSON.stringify({ manifest: manifestFile, network: manifest.network,
@@ -515,6 +705,8 @@ async function smoke() {
   } catch (error) {
     manifest.status = /remains unconfirmed/.test(error?.message ?? "") ? "pending-reconciliation" : "failed";
     manifest.error = { code: error?.code ?? "tool-error", message: error?.message ?? "Unknown live-test failure" };
+    recordAttempt(manifest, manifest.pledgeTxId && !manifest.pledgeConfirmation ? "pledge" : "registration", error,
+      manifest.pledgeTxId && !manifest.pledgeConfirmation ? manifest.pledgeTxId : manifest.registrationTxId);
     await writeManifest(manifestFile, manifest);
     throw error;
   }
@@ -526,6 +718,7 @@ const commands = {
   readiness,
   "verify-provider": verifyProvider,
   "evaluate-provider": evaluateProvider,
+  "diagnose-pledge": diagnosePledge,
   prepare,
   distribute,
   smoke,
@@ -534,7 +727,7 @@ const commands = {
 const command = process.argv[2];
 
 if (!Object.hasOwn(commands, command)) {
-  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|prepare|distribute|smoke>");
+  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|diagnose-pledge|prepare|distribute|smoke>");
 }
 
 await commands[command]();

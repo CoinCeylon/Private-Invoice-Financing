@@ -207,6 +207,37 @@ transient transport failures. Ogmios has no submission implementation in this
 package. Empty `CARDANO_EVALUATOR` preserves the pre-existing Demeter or
 Blockfrost evaluator behavior.
 
+## Phase 6C.3 submission diagnostics and recovery controls
+
+Submission classification is conservative. Only structured phase-2 execution
+identifiers are mapped to `script-rejected`; a validation-tag mismatch,
+missing script/cost model/redeemer, missing signature, fee/value/collateral
+failure or generic script text remains a distinct provider, authorization or
+funding outcome. HTTP 408, HTTP 5xx and network failures are ambiguous even
+when their body mentions a script. They retain the expected transaction ID for
+reconciliation and never retry the POST. Diagnostics are bounded and
+sanitized: provider, status, category, definite/ambiguous outcome and safe
+detail only; credentials, CBOR and witnesses are excluded.
+
+`preprod:diagnose-pledge` is read-only. It requires
+`CARDANO_SMOKE_MANIFEST`, decodes the exact recorded unsigned pledge with Mesh
+CST, checks the body hash/transaction ID, inputs, reference inputs,
+collateral overlap, fee, validity interval, outputs, redeemer pointers,
+encoded budgets and reviewed script identity, then fetches current input and
+registry evidence and re-evaluates the same CBOR through the selected
+evaluator. It does not sign, submit, fund, create a replacement or rewrite a
+manifest. It reports an unverified status when script-integrity or output-min-
+ADA recomputation is unavailable rather than guessing a root cause.
+
+Smoke manifests now keep registration and pledge lifecycle status separately.
+Legacy manifests are normalized in memory: a pledge ID without confirmation is
+ambiguous and cannot be resubmitted automatically; a confirmed pledge is
+skipped; an unsigned pledge may proceed only as the exact recorded build. A
+failed second pledge never creates another first pledge. Provider, network,
+reviewed validator/blueprint, script-address and signer identities must match
+before reconciliation. The recorded manifest remains the source of the
+original transaction ID and attempt history.
+
 P4 continues to compute and interpret the opaque commitment, including fresh
 salt on amendments, and verifies proofs on Midnight. P2 should match a verified
 proof to the confirmed registry commitment.
