@@ -5,9 +5,16 @@ Cardano Preprod using the reviewed Aiken Plutus V3 script and Mesh 1.9.1.
 `createCardanoRegistry` is the public factory. All transaction builders and the
 frozen read-side methods (`awaitConfirmation`, `getEntry` and `listEvents`) are
 implemented. `createDemoSigner` performs deterministic partial signing and
-`submit` verifies, assembles and sends the signed transaction to Blockfrost.
+`submit` verifies, assembles and sends the signed transaction to the configured
+Blockfrost-compatible provider.
 Constructing or signing an unsigned transaction does not submit it or change
 registry state.
+
+> **Provider migration (5 December 2026):** Blockfrost announced that its
+> Preprod service closes on 30 December 2026. Demeter's Blockfrost port is the
+> recommended replacement for new Preprod testing. Legacy Blockfrost remains
+> supported during migration. See the [Blockfrost announcement](https://blog.blockfrost.io/blockfrost-is-shutting-down/)
+> and [Demeter Blockfrost documentation](https://demeter.run/docs/blockfrost).
 
 ## Configuration and script
 
@@ -20,7 +27,22 @@ const registry = createCardanoRegistry({
 });
 ```
 
-The project ID must identify a Preprod Blockfrost project. The factory loads
+This frozen factory remains the legacy Blockfrost boundary and its project ID
+must identify a Preprod Blockfrost project. The live developer tooling uses an
+internal provider selector instead:
+
+```dotenv
+CARDANO_NETWORK=preprod
+CARDANO_PROVIDER=demeter
+DEMETER_API_KEY=your_opaque_demeter_port_key
+# BLOCKFROST_PROJECT_ID=preprod_legacy_key # with CARDANO_PROVIDER=blockfrost
+```
+
+Selection is mandatory; credentials are never cross-used and there is no
+fallback. Demeter keys do not need a `preprod` prefix. The selector performs no
+network request until an operation starts, then verifies `/genesis` reports
+Preprod network magic `1`; the key, not merely the hostname, determines the
+network served by Demeter. The factory loads
 `plutus.json` relative to the installed package. The build copies the reviewed
 blueprint into `dist`. Source execution loads it from `contracts/cardano`.
 The loader verifies the V3 purpose entries, zero parameters and shared script
@@ -40,15 +62,46 @@ No network request occurs during module import or factory construction.
 Plutus data. `queries.ts` holds the shared current and historical UTxO
 authentication rules. `events.ts` reconstructs event history and lineages.
 `confirmations.ts` implements bounded inclusion polling. `provider.ts`
-implements the Preprod Blockfrost query and evaluation boundary. `registry.ts`
+implements the Preprod Blockfrost-compatible query and evaluation boundary.
+`registry.ts`
 composes these pieces and builds a fresh Mesh transaction for every call.
 `wallet.ts` derives a testnet account and returns vkey-only partial witness
 sets. `signing.ts` verifies and merges those witnesses without rebuilding the
 transaction body. The
-provider uses direct Blockfrost requests for
+provider uses direct HTTP requests for
 address UTxOs because the installed Mesh provider converts address-query
 failures into empty arrays. Returning an empty array on a provider failure could
 incorrectly authorize registration.
+
+## Provider compatibility
+
+Both transports use the same response validation and registry semantics.
+Demeter direct calls use `dmtr-api-key` against
+`https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0/`; the credential is
+never embedded in a URL. Mesh 1.9.1 was inspected: its custom-URL constructor
+sets only an Axios base URL and cannot set a provider key header, which is why
+the package keeps its existing direct transport. This also avoids exposing the
+complete credential-bearing URL described for Mesh interoperability.
+
+| Package operation | Endpoint | Demeter status and notes |
+| --- | --- | --- |
+| Latest block | `GET /blocks/latest` | Supported; anchors history. |
+| Protocol parameters | `GET /epochs/latest/parameters` | Supported, including Plutus V3 cost-model fields. |
+| Address UTxOs | `GET /addresses/{address}/utxos` | Supported and fully paginated. |
+| Asset-specific UTxOs | `GET /addresses/{address}/utxos/{asset}` | Supported and fully paginated. |
+| Address history | `GET /addresses/{address}/transactions` | Supported with ascending order, page/count and block-height anchor; changing pages fail closed. |
+| Transaction details | `GET /txs/{hash}` | Supported; a fresh submission may remain absent while indexing catches up. |
+| Inputs and outputs | `GET /txs/{hash}/utxos` | Supported; collateral and reference flags are authenticated where supplied. |
+| Inline/redeemer data | `GET /scripts/datum/{hash}/cbor`, `GET /txs/{hash}/redeemers` | Supported; historical completeness depends on retained indexed history. Missing evidence is never fabricated. |
+| Transaction CBOR | `GET /txs/{hash}/cbor` | Supported and hash-checked by the event indexer. |
+| Evaluation | `POST /utils/txs/evaluate/utxos` | Supported alongside `/evaluate`; JSON CBOR/additional-UTxO requests and nested or direct results are accepted. Counts as ten requests. |
+| Submission | `POST /tx/submit` | Supported as raw `application/cbor`; returned ID must match the local body ID. |
+
+Demeter documents short shared caches: address and latest-epoch responses can
+lag by about 20 seconds, while transactions, scripts and assets can lag by a
+few minutes. A transaction 404 is therefore pending during the bounded
+confirmation window, not definitive failure. The unsupported Demeter mempool,
+metrics, IPFS, NutLink and webhook surfaces are not used by this package.
 
 ## Datum and redeemers
 
@@ -92,12 +145,15 @@ returns its absolute slot; an included phase-2-invalid transaction returns
 this is an inclusion observation, not an irreversible-finality guarantee.
 
 `listEvents(afterSlot)` anchors a complete address-history scan to the latest
-observed block height, follows every Blockfrost page, deduplicates history rows,
+observed block height, follows every provider page, deduplicates history rows,
 and fetches transaction evidence with four-worker bounded concurrency. Read
 requests have a 20-second timeout and up to three attempts for network errors,
 rate limits and transient server errors. Backoff is bounded and honors
-`Retry-After`. Permanent authentication errors and malformed JSON are not
-retried.
+`Retry-After` when present. Demeter's empty 429 without that header uses
+bounded exponential backoff. Its shared pacing queue constrains request starts
+to the free-tier rate and weights evaluation as ten requests, so the event
+indexer's four workers cannot bypass the limit. Permanent authentication
+errors and malformed JSON are not retried.
 
 Only confirmed, phase-2-valid transactions become events. Reconstruction
 authenticates the policy token, full script address, inline input and successor
@@ -177,7 +233,8 @@ tests or factory construction.
 pnpm --filter @invoice-veil/cardano-registry wallet:setup
 
 export CARDANO_NETWORK=preprod
-export BLOCKFROST_PROJECT_ID=preprod_your_project_id
+export CARDANO_PROVIDER=demeter
+export DEMETER_API_KEY=your_opaque_demeter_port_key
 
 # Read-only balances, usable UTxOs, protocol-derived fee/collateral bounds.
 pnpm --filter @invoice-veil/cardano-registry wallet:readiness
@@ -187,7 +244,7 @@ The setup command refuses to overwrite an existing credential file and prints
 only public key hashes and enterprise addresses. Alternatively configure the
 existing `CARDANO_BUYER_MNEMONIC`, `CARDANO_SUPPLIER_MNEMONIC` and
 `CARDANO_LENDER_A_MNEMONIC` variables through an approved secret store. Never
-put funded-wallet mnemonics or the Blockfrost project ID in tracked files or
+put funded-wallet mnemonics or provider credentials in tracked files or
 frontend configuration.
 
 Request valueless test ADA for each printed enterprise address from the
@@ -205,7 +262,8 @@ pnpm --filter @invoice-veil/cardano-registry wallet:prepare -- lender
 
 Readiness derives a conservative maximum fee and collateral amount from the
 current Preprod protocol parameters, plus the actual minimum ADA of an initial
-registry output. The real builder and Blockfrost evaluator remain authoritative.
+registry output. The real builder and configured provider evaluator remain
+authoritative.
 It reports a wallet ready only when a suitable collateral UTxO can be reserved
 without consuming all usable funding.
 
@@ -213,7 +271,7 @@ without consuming all usable funding.
 
 `submit(tx, witnessSets)` accepts the frozen witness-set representation. It
 assembles the verified witnesses into the original Mesh transaction and sends
-the raw CBOR once to Blockfrost Preprod `/tx/submit`. Provider acceptance returns
+the raw CBOR once to the selected Preprod `/tx/submit`. Provider acceptance returns
 `{ txId, submittedAt }`; it is not confirmation and does not fabricate registry
 state. The provider-returned ID must equal the locally derived body ID.
 
@@ -233,7 +291,8 @@ After all three readiness entries report `ready: true`:
 
 ```bash
 export CARDANO_NETWORK=preprod
-export BLOCKFROST_PROJECT_ID=preprod_your_project_id
+export CARDANO_PROVIDER=demeter
+export DEMETER_API_KEY=your_opaque_demeter_port_key
 export CARDANO_LIVE_TEST=true
 export CARDANO_CONFIRMATION_TIMEOUT_MS=120000
 pnpm --filter @invoice-veil/cardano-registry preprod:smoke
@@ -247,7 +306,9 @@ a second pledge. It never submits the known-invalid second pledge.
 
 Sanitized resumable manifests are stored under `.cardano-wallets/runs`. They
 contain public signer hashes, transaction IDs, fees, execution budgets, UTxO
-references, states and events—but no mnemonics or project ID. Set
+references, states, events and provider name—but no mnemonic or API key. A
+resume refuses a provider mismatch, preventing an automatic switch during an
+uncertain submission. Set
 `CARDANO_SMOKE_MANIFEST` to an existing manifest inside that directory to
 reconcile a pending run. A `submitting` or unconfirmed transaction is queried,
 not automatically replaced or resubmitted.
@@ -262,11 +323,12 @@ use `provider-unavailable`. Recognized script evaluation failures use
 integrity code, so `submit-failed` messages retain those distinctions.
 
 The offline suite uses real Mesh CBOR and the bundled Scalus Plutus evaluator
-for registration and every permitted transition. The Blockfrost adapter has
+for registration and every permitted transition. The Blockfrost-compatible
+adapters have
 mocked HTTP tests. Local wallet witness collection and signed-CBOR assembly are
 tested, but funded Preprod evaluation, network contention and exact live fee
 behavior still need verification.
-Mocked Blockfrost tests are not live Preprod verification. External batches can
+Mocked provider tests are not live Preprod verification. External batches can
 create event identity collisions under the frozen `(txId, kind)` replay key.
 The builders issue one intended registry action per transaction. Historical
 reads fail the whole scan on a collision; P2 must reconcile it manually. A
@@ -303,8 +365,12 @@ for (const event of events) {
 const inclusion = await registry.awaitConfirmation(submittedTxId);
 ```
 
-Provider transport, authentication, rate-limit exhaustion and malformed API
-responses map to `provider-unavailable`. Authenticated but ambiguous or
+Provider choice must be explicit in P2 server configuration. The frozen
+`createCardanoRegistry` configuration remains the legacy Blockfrost factory;
+the current Demeter selector is internal to P3 live tooling, so P2 should not
+switch `CHAIN_MODE=real` to Demeter until an additive public configuration
+factory is approved. Provider transport, authentication, rate-limit exhaustion
+and malformed API responses map to `provider-unavailable`. Authenticated but ambiguous or
 internally inconsistent chain evidence maps to `submit-failed`. A missing
 current entry returns `null`; a transaction absent until its polling deadline
 returns an unconfirmed result.
@@ -320,6 +386,13 @@ pnpm --filter @invoice-veil/cardano-registry test
 
 These checks are offline and use mocked HTTP, deterministic public fixture
 mnemonics, actual Mesh serialization, Ed25519 verification and local Plutus
-evaluation. They never submit to a real network. Phase 6 local implementation
-does not constitute Preprod acceptance; the developer-controlled smoke command
+evaluation. They never submit to a real network. Phase 6.1 local implementation
+does not constitute Demeter Preprod acceptance; the developer-controlled smoke command
 must produce confirmed public transaction evidence before that status changes.
+
+To obtain a Demeter key, create a Blockfrost port in the
+[Demeter Console](https://console.demeter.run), select `cardano-preprod`, and
+copy its API key to an untracked secret store. New ports can start on the free
+tier; qualifying public projects can follow the
+[free-tier enrollment guidance](https://demeter.run/free-tier). Never place the
+key in a frontend variable, log, exception, manifest, snapshot or tracked file.

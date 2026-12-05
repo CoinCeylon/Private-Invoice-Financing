@@ -95,7 +95,7 @@ The public cursor is only an exclusive absolute slot. It cannot distinguish
 transactions within the same slot, so P2 must persist a checkpoint only after
 processing the complete returned slot group. Reads are stateless observations,
 not exactly-once delivery or finality. P2 must replay a rollback window and
-reconcile records if canonical Blockfrost results change. No confirmation depth
+reconcile records if canonical provider results change. No confirmation depth
 is present in the frozen interface; `awaitConfirmation` reports observed block
 inclusion and slot only.
 
@@ -111,7 +111,8 @@ cross-transaction witnesses fail closed. The original Plutus V3 script,
 redeemers, datums, auxiliary data, transaction ID, size and fee are checked
 after assembly.
 
-Blockfrost submission sends the same signed CBOR once. It does not retry a POST.
+Blockfrost-compatible submission sends the same signed CBOR once. It does not
+retry a POST.
 An HTTP/network failure can occur after acceptance, so the original transaction
 ID must be persisted before submission and reconciled through confirmation and
 authenticated reads. A replacement must not be authorized merely because the
@@ -124,6 +125,26 @@ The setup tool refuses overwrite and routine output contains public identity
 only. Public BIP-39 vectors are confined to offline tests and the live tooling
 explicitly rejects them. These controls are suitable for dedicated valueless
 Preprod demo wallets, not production key custody.
+
+## Phase 6.1 provider controls
+
+Demeter is the recommended Preprod transport following Blockfrost's announced
+30 December 2026 Preprod shutdown. Provider choice is explicit and missing or
+unknown configuration fails closed. Direct Demeter calls use the
+`dmtr-api-key` header, never a credential-bearing URL; errors, manifests and
+routine output omit both API keys and project IDs. The opaque Demeter key is
+not trusted to encode a network. Before other Demeter operations, `/genesis`
+must report Preprod network magic `1`.
+
+Demeter requests share a provider-level pacing queue. This constrains the
+four-worker history reconstruction and gives evaluation calls weight ten.
+Empty 401 and 429 responses remain provider failures, reads retry only within
+their overall deadline, and cached or delayed transaction absence remains a
+pending observation. Submission is still one POST with no automatic provider
+switch or retry. Resumable smoke manifests record the selected provider and
+refuse a mismatch during reconciliation. These controls are covered by mocked
+transport tests; live Demeter evaluation, submission and indexing remain
+unverified.
 
 P4 continues to compute and interpret the opaque commitment, including fresh
 salt on amendments, and verifies proofs on Midnight. P2 should match a verified

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RegistryError } from "@invoice-veil/shared";
-import { blockfrostProvider } from "./provider.js";
+import {
+  DEMETER_PREPROD_URL, blockfrostProvider, demeterProvider, providerFromEnvironment,
+} from "./provider.js";
 
 function withFetch(handler: typeof fetch) {
   const original = globalThis.fetch;
@@ -231,4 +233,114 @@ test("Blockfrost rejects malformed successful submission responses", async () =>
     await assert.rejects(blockfrostProvider("fixture").submitTx!("00", "ab".repeat(32)),
       { code: "provider-unavailable" });
   } finally { restore(); }
+});
+
+test("provider selection is explicit and fails closed without matching credentials", () => {
+  assert.doesNotThrow(() => providerFromEnvironment({
+    CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "blockfrost", BLOCKFROST_PROJECT_ID: "preprodFixture",
+  }));
+  assert.doesNotThrow(() => providerFromEnvironment({
+    CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "opaque-demeter-key",
+  }));
+  for (const environment of [
+    { CARDANO_NETWORK: "mainnet", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "opaque-key" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "blockfrost" },
+    { CARDANO_NETWORK: "preprod", DEMETER_API_KEY: "opaque-key", BLOCKFROST_PROJECT_ID: "preprodFixture" },
+  ]) {
+    assert.throws(() => providerFromEnvironment(environment), { code: "provider-unavailable" });
+  }
+});
+
+test("Demeter uses the documented Preprod URL and header without putting its key in the URL", async () => {
+  const secret = "dmtr-secret-without-network-prefix";
+  const urls: string[] = [];
+  const restore = withFetch(async (url, options) => {
+    urls.push(String(url));
+    assert.equal((options?.headers as Record<string, string>)["dmtr-api-key"], secret);
+    assert.equal((options?.headers as Record<string, string>).project_id, undefined);
+    if (String(url).endsWith("/genesis")) return Response.json({ network_magic: 1 });
+    return Response.json({ hash: "ab".repeat(32), height: 123, slot: 456 });
+  });
+  try {
+    const block = await demeterProvider(secret, { sleep: async () => undefined }).fetchLatestBlock!();
+    assert.deepEqual(block, { hash: "ab".repeat(32), height: 123, slot: 456 });
+    assert.deepEqual(urls, [`${DEMETER_PREPROD_URL}genesis`, `${DEMETER_PREPROD_URL}blocks/latest`]);
+    assert.ok(urls.every(url => !url.includes(secret)));
+  } finally { restore(); }
+});
+
+test("Demeter verifies the key-selected network from genesis evidence", async () => {
+  let calls = 0;
+  const restore = withFetch(async () => { calls++; return Response.json({ network_magic: 2 }); });
+  try {
+    await assert.rejects(demeterProvider("preview-key", { sleep: async () => undefined }).fetchLatestBlock!(), error => {
+      assert.ok(error instanceof Error);
+      assert.doesNotMatch(error.message, /preview-key/);
+      return "code" in error && error.code === "provider-unavailable";
+    });
+    assert.equal(calls, 1);
+  } finally { restore(); }
+});
+
+test("Demeter handles empty authentication and rate-limit responses without leaking keys", async () => {
+  for (const status of [401, 429]) {
+    const secret = `demeter-secret-${status}`;
+    let calls = 0;
+    const restore = withFetch(async () => { calls++; return new Response(null, { status }); });
+    try {
+      await assert.rejects(demeterProvider(secret, { sleep: async () => undefined }).fetchLatestBlock!(), error => {
+        assert.ok(error instanceof Error);
+        assert.doesNotMatch(error.message, new RegExp(secret));
+        return "code" in error && error.code === "provider-unavailable";
+      });
+      assert.equal(calls, status === 401 ? 1 : 3);
+    } finally { restore(); }
+  }
+});
+
+test("Demeter maps direct evaluation results and paces its weighted evaluator", async () => {
+  const delays: number[] = [];
+  const paths: string[] = [];
+  const restore = withFetch(async (url, options) => {
+    const path = new URL(String(url)).pathname;
+    paths.push(path);
+    if (path.endsWith("/genesis")) return Response.json({ network_magic: 1 });
+    if (path.endsWith("/utils/txs/evaluate/utxos")) {
+      assert.equal(options?.method, "POST");
+      assert.deepEqual(JSON.parse(String(options?.body)), { cbor: "820001", additionalUtxoSet: [] });
+      return Response.json({ EvaluationResult: { "spend:0": { memory: 123, steps: 456 } } });
+    }
+    return Response.json({ hash: "ab".repeat(32), height: 1, slot: 2 });
+  });
+  try {
+    const provider = demeterProvider("opaque-key", { sleep: async delay => { delays.push(delay); } });
+    assert.deepEqual(await provider.evaluate("820001", []), [
+      { tag: "SPEND", index: 0, budget: { mem: 123, steps: 456 } },
+    ]);
+    await provider.fetchLatestBlock!();
+    assert.deepEqual(paths, ["/api/v0/genesis", "/api/v0/utils/txs/evaluate/utxos", "/api/v0/blocks/latest"]);
+    assert.ok(delays.some(delay => delay >= 2_000), `expected weighted pacing, received ${delays.join(",")}`);
+  } finally { restore(); }
+});
+
+test("Demeter submits raw CBOR once and maps an empty access rejection", async () => {
+  const txId = "ab".repeat(32);
+  for (const rejection of [false, true]) {
+    let submissions = 0;
+    const restore = withFetch(async (url, options) => {
+      if (String(url).endsWith("/genesis")) return Response.json({ network_magic: 1 });
+      submissions++;
+      assert.equal(String(url), `${DEMETER_PREPROD_URL}tx/submit`);
+      assert.equal((options?.headers as Record<string, string>)["dmtr-api-key"], "opaque-key");
+      assert.equal(Buffer.from(options?.body as Buffer).toString("hex"), "820001");
+      return rejection ? new Response(null, { status: 401 }) : Response.json(txId);
+    });
+    try {
+      const submission = demeterProvider("opaque-key", { sleep: async () => undefined }).submitTx!("820001", txId);
+      if (rejection) await assert.rejects(submission, { code: "provider-unavailable" });
+      else assert.equal(await submission, txId);
+      assert.equal(submissions, 1);
+    } finally { restore(); }
+  }
 });

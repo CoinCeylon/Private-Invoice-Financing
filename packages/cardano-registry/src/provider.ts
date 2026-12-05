@@ -95,25 +95,81 @@ type ProviderOptions = {
   sleep?: (milliseconds: number) => Promise<void>;
 };
 
+type TransportConfig = {
+  base: string;
+  authHeader: "project_id" | "dmtr-api-key";
+  credential: string;
+  paceMs: number;
+  verifyPreprod: boolean;
+};
+
+export const DEMETER_PREPROD_URL = "https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0/";
+
+function requireCredential(value: string, provider: string): string {
+  if (typeof value !== "string" || !/^[\x21-\x7e]+$/.test(value)) {
+    throw new RegistryError("provider-unavailable", `A ${provider} Preprod credential is required.`);
+  }
+  return value;
+}
+
 /**
  * Blockfrost transport for Mesh. Mesh 1.9.1's address-query adapter converts
  * every error to an empty array, which is unsafe for registration pre-checks.
  */
-export function blockfrostProvider(projectId: string, options: ProviderOptions = {}): RegistryProvider {
-  const base = "https://cardano-preprod.blockfrost.io/api/v0/";
+function compatibleProvider(config: TransportConfig, options: ProviderOptions = {}): RegistryProvider {
+  const { base, authHeader, credential } = config;
   const sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
-  async function request(path: string, body?: object, allowMissing = false, timeoutMs = 20_000): Promise<unknown> {
+  let nextRequestAt = 0;
+  let pacing = Promise.resolve();
+  let networkCheck: Promise<void> | undefined;
+
+  async function pace(weight: number, maximumDelay = Number.POSITIVE_INFINITY): Promise<void> {
+    if (config.paceMs === 0) return;
+    const scheduled = pacing.then(async () => {
+      const delay = Math.max(0, nextRequestAt - Date.now());
+      if (delay >= maximumDelay) {
+        throw new RegistryError("provider-unavailable", "The Cardano Preprod provider request timed out.");
+      }
+      if (delay > 0) await sleep(delay);
+      nextRequestAt = Math.max(Date.now(), nextRequestAt) + config.paceMs * weight;
+    });
+    pacing = scheduled.catch(() => undefined);
+    await scheduled;
+  }
+
+  async function ensurePreprod(timeoutMs: number): Promise<void> {
+    if (!config.verifyPreprod) return;
+    networkCheck ??= request("genesis", undefined, false, timeoutMs, 1, true).then(value => {
+      const genesis = object(value, "Invalid provider genesis response.");
+      if (genesis.network_magic !== 1) {
+        throw new RegistryError("provider-unavailable", "The configured Cardano provider is not Preprod.");
+      }
+    }).catch(error => {
+      networkCheck = undefined;
+      throw error;
+    });
+    await networkCheck;
+  }
+
+  async function request(
+    path: string, body?: object, allowMissing = false, timeoutMs = 20_000, weight = 1, skipNetworkCheck = false,
+  ): Promise<unknown> {
+    const overallDeadline = Date.now() + Math.max(1, timeoutMs);
+    if (!skipNetworkCheck) await ensurePreprod(Math.max(1, overallDeadline - Date.now()));
     const read = body === undefined;
-    const deadline = Date.now() + Math.max(1, timeoutMs);
+    const deadline = overallDeadline;
     for (let attempt = 0; attempt < (read ? 3 : 1); attempt++) {
       try {
         const remaining = deadline - Date.now();
         if (remaining <= 0) break;
+        await pace(weight, remaining);
+        const requestRemaining = deadline - Date.now();
+        if (requestRemaining <= 0) break;
         const response = await fetch(base + path, {
           method: read ? "GET" : "POST",
-          headers: { project_id: projectId, "Content-Type": "application/json" },
+          headers: { [authHeader]: credential, "Content-Type": "application/json" },
           body: read ? undefined : JSON.stringify(body),
-          signal: AbortSignal.timeout(Math.max(1, Math.min(20_000, remaining))),
+          signal: AbortSignal.timeout(Math.max(1, Math.min(20_000, requestRemaining))),
           redirect: "error",
         });
         if (allowMissing && response.status === 404) return null;
@@ -297,9 +353,11 @@ export function blockfrostProvider(projectId: string, options: ProviderOptions =
     },
     async submitTx(cbor, expectedTxId) {
       try {
+        await ensurePreprod(20_000);
+        await pace(1);
         const response = await fetch(base + "tx/submit", {
           method: "POST",
-          headers: { project_id: projectId, "Content-Type": "application/cbor" },
+          headers: { [authHeader]: credential, "Content-Type": "application/cbor" },
           body: Buffer.from(cbor, "hex"),
           signal: AbortSignal.timeout(20_000),
           redirect: "error",
@@ -356,27 +414,72 @@ export function blockfrostProvider(projectId: string, options: ProviderOptions =
       };
     },
     async evaluate(cbor) {
-      const data = await request("utils/txs/evaluate/utxos", { cbor, additionalUtxoSet: [] }) as {
+      const data = await request("utils/txs/evaluate/utxos", { cbor, additionalUtxoSet: [] }, false, 20_000, 10) as {
         result?: {
           EvaluationResult?: Record<string, { memory: number; steps: number }>;
           EvaluationFailure?: Record<string, unknown>;
         };
+        EvaluationResult?: Record<string, { memory: number; steps: number }>;
+        EvaluationFailure?: Record<string, unknown>;
       };
-      if (data.result?.EvaluationFailure && "ScriptFailures" in data.result.EvaluationFailure) {
+      const result = data.result ?? data;
+      if (result.EvaluationFailure && "ScriptFailures" in result.EvaluationFailure) {
         throw new RegistryError("script-rejected", "The registry validator rejected this transaction.");
       }
-      if (data.result?.EvaluationFailure && "UnknownInputs" in data.result.EvaluationFailure) {
+      if (result.EvaluationFailure && "UnknownInputs" in result.EvaluationFailure) {
         throw new RegistryError("not-found", "A transaction input is no longer available.");
       }
-      if (!data.result?.EvaluationResult) {
+      if (!result.EvaluationResult) {
         throw new RegistryError("provider-unavailable", "The provider did not return usable evaluation results.");
       }
-      return Object.entries(data.result.EvaluationResult).map(([pointer, budget]) => {
+      return Object.entries(result.EvaluationResult).map(([pointer, budget]) => {
         const match = /^(spend|mint):(\d+)$/.exec(pointer);
-        if (!match) throw new RegistryError("provider-unavailable", "Unexpected evaluator redeemer pointer.");
+        if (!match || !Number.isFinite(budget.memory) || budget.memory < 0 ||
+            !Number.isFinite(budget.steps) || budget.steps < 0) {
+          throw new RegistryError("provider-unavailable", "Unexpected evaluator response.");
+        }
         return { tag: match[1] === "spend" ? "SPEND" : "MINT", index: Number(match[2]),
           budget: { mem: budget.memory, steps: budget.steps } };
       });
     },
   };
+}
+
+export function blockfrostProvider(projectId: string, options: ProviderOptions = {}): RegistryProvider {
+  return compatibleProvider({
+    base: "https://cardano-preprod.blockfrost.io/api/v0/",
+    authHeader: "project_id",
+    credential: requireCredential(projectId, "Blockfrost"),
+    paceMs: 0,
+    verifyPreprod: false,
+  }, options);
+}
+
+export function demeterProvider(apiKey: string, options: ProviderOptions = {}): RegistryProvider {
+  return compatibleProvider({
+    base: DEMETER_PREPROD_URL,
+    authHeader: "dmtr-api-key",
+    credential: requireCredential(apiKey, "Demeter"),
+    paceMs: 200,
+    verifyPreprod: true,
+  }, options);
+}
+
+export function providerFromEnvironment(
+  environment: Record<string, string | undefined>, options: ProviderOptions = {},
+): RegistryProvider {
+  if (environment.CARDANO_NETWORK !== "preprod") {
+    throw new RegistryError("provider-unavailable", "CARDANO_NETWORK must explicitly be preprod.");
+  }
+  if (environment.CARDANO_PROVIDER === "demeter") {
+    return demeterProvider(environment.DEMETER_API_KEY ?? "", options);
+  }
+  if (environment.CARDANO_PROVIDER === "blockfrost") {
+    const projectId = environment.BLOCKFROST_PROJECT_ID ?? "";
+    if (!/^preprod[A-Za-z0-9]+$/.test(projectId)) {
+      throw new RegistryError("provider-unavailable", "A Blockfrost Preprod project ID is required.");
+    }
+    return blockfrostProvider(projectId, options);
+  }
+  throw new RegistryError("provider-unavailable", "CARDANO_PROVIDER must explicitly be demeter or blockfrost.");
 }

@@ -3,10 +3,11 @@ import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { AppWallet, MeshTxBuilder, cst, getOutputMinLovelace, resolveTxHash } from "@meshsdk/core";
-import { createCardanoRegistry, createDemoSigner } from "../dist/index.js";
+import { createDemoSigner } from "../dist/index.js";
 import { loadBlueprint } from "../dist/blueprint.js";
 import { encodeDatum } from "../dist/encoding.js";
-import { blockfrostProvider } from "../dist/provider.js";
+import { providerFromEnvironment } from "../dist/provider.js";
+import { createRegistry } from "../dist/registry.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const WALLET_DIR = path.join(ROOT, ".cardano-wallets");
@@ -44,9 +45,7 @@ async function blueprintIdentity() {
 
 function requirePreprod(live = false) {
   if (process.env.CARDANO_NETWORK !== "preprod") stop("CARDANO_NETWORK must explicitly be preprod.");
-  if (!/^preprod[A-Za-z0-9]+$/.test(process.env.BLOCKFROST_PROJECT_ID ?? "")) {
-    stop("A Preprod BLOCKFROST_PROJECT_ID is required.");
-  }
+  providerFromEnvironment(process.env);
   if (live && process.env.CARDANO_LIVE_TEST !== "true") {
     stop("Live execution is disabled. Set CARDANO_LIVE_TEST=true only for an approved Preprod run.");
   }
@@ -153,10 +152,10 @@ async function readiness() {
   const mnemonics = await loadMnemonics();
   const signers = await signersFrom(mnemonics);
   const { script, checksum } = await blueprintIdentity();
-  const provider = blockfrostProvider(process.env.BLOCKFROST_PROJECT_ID);
+  const provider = providerFromEnvironment(process.env);
   const data = await readinessData(provider, signers, script);
   console.log(JSON.stringify({ network: "preprod", validatorHash: script.policyId,
-    blueprintSha256: checksum, wallets: data.wallets,
+    provider: process.env.CARDANO_PROVIDER, blueprintSha256: checksum, wallets: data.wallets,
     note: "This is a conservative protocol-derived readiness bound; each builder and provider evaluation remains authoritative." }, null, 2));
   return { ...data, signers, script };
 }
@@ -169,7 +168,7 @@ async function prepare() {
   }
   const { parameters, signers } = await readiness();
   const signer = signers[role];
-  const provider = blockfrostProvider(process.env.BLOCKFROST_PROJECT_ID);
+  const provider = providerFromEnvironment(process.env);
   const utxos = await provider.fetchAddressUTxOs(signer.address);
   if (utxos.length !== 1) stop("Preparation is only intended for a wallet with exactly one UTxO.");
   const p = parameters.protocol;
@@ -181,11 +180,12 @@ async function prepare() {
     .requiredSignerHash(signer.keyHash).changeAddress(signer.address);
   const cbor = await builder.complete();
   const tx = { cbor, txId: resolveTxHash(cbor), requiredSigners: [signer.keyHash] };
-  const registry = createCardanoRegistry({ network: "preprod", blockfrostProjectId: process.env.BLOCKFROST_PROJECT_ID });
+  const registry = createRegistry(loadBlueprint(), provider);
   const receipt = await registry.submit(tx, [await signer.sign(tx)]);
   const timeout = Number(process.env.CARDANO_CONFIRMATION_TIMEOUT_MS ?? "120000");
   const confirmation = await registry.awaitConfirmation(receipt.txId, timeout);
   console.log(JSON.stringify({ network: "preprod", role, txId: receipt.txId, confirmation,
+    provider: process.env.CARDANO_PROVIDER,
     result: confirmation.confirmed ? "wallet UTxO split confirmed" : "pending; reconcile this transaction before retrying" }, null, 2));
 }
 
@@ -228,7 +228,7 @@ async function smoke() {
   const mnemonics = await loadMnemonics();
   const signers = await signersFrom(mnemonics);
   const { script, checksum } = await blueprintIdentity();
-  const provider = blockfrostProvider(process.env.BLOCKFROST_PROJECT_ID);
+  const provider = providerFromEnvironment(process.env);
   const ready = await readinessData(provider, signers, script);
   if (Object.values(ready.wallets).some(wallet => !wallet.ready)) {
     stop("Every wallet must pass wallet:readiness before the smoke test.");
@@ -240,11 +240,15 @@ async function smoke() {
     manifestFile = path.resolve(configuredManifest);
     if (!manifestFile.startsWith(RUN_DIR + path.sep)) stop("Smoke manifests must remain inside .cardano-wallets/runs.");
     manifest = JSON.parse(await readFile(manifestFile, "utf8"));
+    if (manifest.provider !== process.env.CARDANO_PROVIDER) {
+      stop("The smoke manifest provider does not match CARDANO_PROVIDER; do not switch providers during reconciliation.");
+    }
   } else {
     await mkdir(RUN_DIR, { recursive: true, mode: 0o700 });
     manifestFile = path.join(RUN_DIR, `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(4).toString("hex")}.json`);
     manifest = {
-      network: "preprod", validatorHash: script.policyId, blueprintSha256: checksum,
+      network: "preprod", provider: process.env.CARDANO_PROVIDER,
+      validatorHash: script.policyId, blueprintSha256: checksum,
       scriptAddress: script.address, invoiceKey: randomBytes(32).toString("hex"),
       commitment: randomBytes(32).toString("hex"),
       signers: Object.fromEntries(Object.entries(signers).map(([role, signer]) => [role, signer.keyHash])),
@@ -252,7 +256,7 @@ async function smoke() {
     };
     await writeManifest(manifestFile, manifest);
   }
-  const registry = createCardanoRegistry({ network: "preprod", blockfrostProjectId: process.env.BLOCKFROST_PROJECT_ID });
+  const registry = createRegistry(script, provider);
   try {
     let entry = await registry.getEntry(manifest.invoiceKey);
     if (!manifest.registrationTxId) {
@@ -315,6 +319,7 @@ async function smoke() {
     manifest.status = "passed";
     await writeManifest(manifestFile, manifest);
     console.log(JSON.stringify({ manifest: manifestFile, network: manifest.network,
+      provider: manifest.provider,
       validatorHash: manifest.validatorHash, blueprintSha256: manifest.blueprintSha256,
       scriptAddress: manifest.scriptAddress, invoiceKey: manifest.invoiceKey, signers: manifest.signers,
       registration: manifest.registration, pledge: manifest.pledge,

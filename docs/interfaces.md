@@ -58,7 +58,7 @@ Every action's allowed role and status is in `actionRules` (`packages/shared/src
 | D4 | One **commitment** ties the two chains together. Only P4's `computeCommitment` produces it; everyone else treats it as 32 opaque bytes. |
 | D5 | Thresholds are fixed by currency: `MIN100K_LKR_V1` (LKR 100,000) and `MIN1K_USD_V1` (USD 1,000). The circuit hard-codes them. |
 | D6 | `CHAIN_MODE=fake` (default) makes the API use `FakeRegistry` and `FakeProver`; `CHAIN_MODE=real` uses P3's and P4's libraries. P1 flips this during integration. |
-| D7 | Chain provider for Cardano is **Blockfrost** (preprod) through **Mesh**. |
+| D7 | Cardano uses a Blockfrost-compatible Preprod API. **Demeter** is recommended; legacy Blockfrost remains selectable until its 30 Dec 2026 Preprod shutdown. P3 uses direct authenticated HTTP because Mesh 1.9.1 hides address-query failures. |
 | D8 | `InvoiceVeilApi` in `apps/web/src/lib/api.ts` is **frozen**. The web app and API meet only there. |
 | D9 | All money in minor units; `bigint` inside libraries, `number` (safe integer) in JSON. Rates in basis points. |
 
@@ -256,7 +256,9 @@ Names are fixed; values go only in your local `.env` (never committed). Testnet 
 |---|---|---|
 | `CHAIN_MODE` | API | `fake` (default) or `real` |
 | `CARDANO_NETWORK` | P3 | `preprod` |
-| `BLOCKFROST_PROJECT_ID` | P3 | your own free preprod key |
+| `CARDANO_PROVIDER` | P2, P3 | explicit `demeter` (recommended) or `blockfrost` (legacy) |
+| `DEMETER_API_KEY` | P2, P3 | key for a Demeter Blockfrost port created on Preprod |
+| `BLOCKFROST_PROJECT_ID` | P2, P3 | legacy Preprod key, used only with `CARDANO_PROVIDER=blockfrost` |
 | `CARDANO_SUPPLIER_MNEMONIC`, `CARDANO_BUYER_MNEMONIC`, `CARDANO_LENDER_A_MNEMONIC`, `CARDANO_LENDER_B_MNEMONIC` | P3, API | demo test wallets (D2) |
 | `MIDNIGHT_PROOF_SERVER_URL` | P4 | `http://localhost:6300` (`http://proof-server:6300` in the dev container) |
 | `MIDNIGHT_INDEXER_URL`, `MIDNIGHT_NODE_URL` | P4 | Midnight testnet endpoints |

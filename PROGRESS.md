@@ -20,31 +20,32 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 | Backend `apps/api` | P2 | Started. `/health`, `GET /invoices?role=` with per-role visibility, `POST /extract/invoice` proxy (supplier only, 10 MB limit). Tables: `organizations`, `invoices` only. Seed script for the four demo organizations. Status codes, labels, `Currency` and `Money` now come from `@invoice-veil/shared` (no local copies). No offers, documents, settlement or chain code yet. |
 | Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario (smoke-tested 28 Nov, no test runner in the package yet). Not used by the web app yet. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
-| Cardano `contracts/cardano` | P3 | Phase 6 is locally implemented: deterministic Preprod demo signers, verified multi-party witness assembly, raw Blockfrost submission, secure wallet/readiness tooling and an opt-in resumable Register→Pledge smoke test. Phase 4–5 builders/reads remain green. No live wallets were generated and Preprod acceptance is still pending. |
+| Cardano `contracts/cardano` | P3 | Phase 6.1 is locally implemented: Demeter is the recommended explicit Preprod provider, legacy Blockfrost remains available, and signing/submission plus all Phase 4–6 behavior remain intact. No live wallets were generated and live Demeter acceptance is still pending. |
 | Midnight `contracts/midnight` | P4 | Not started (folder does not exist yet). Proof server runs in Compose. No spike recorded. |
 | Research | P5 | No interviews recorded yet. Two are due by 30 Nov. |
 
 ## Next up
 
 - Everyone: read your section of `docs/interfaces.md`, raise problems with P1 by 29 Nov.
-- P3: Developer runs wallet setup/readiness, funds dedicated Preprod wallets, and explicitly executes the Phase 6 smoke test. Then Phase 7 expands live lifecycle/contention coverage. Coordinate event identity and reconciliation with P2.
+- P3: Developer creates a Demeter Preprod Blockfrost port, runs wallet setup/readiness, funds dedicated Preprod wallets, and explicitly executes the Phase 6 smoke test. Then Phase 7 expands live lifecycle/contention coverage. Coordinate provider selection, event identity and reconciliation with P2.
 - P4: tool spike (first proof) and minimum-value circuit.
 - P2: remaining tables and routes behind `InvoiceVeilApi`, with `CHAIN_MODE=fake`; use shared `actionRules` when building `act`.
 - P5: change the mock's USD threshold to 100,000 minor units to match `MIN1K_USD_V1`.
 
 ## Risks and blockers
 
-- Cardano live Preprod prerequisites and acceptance transactions remain developer-controlled and unverified. Midnight work has not started.
+- Cardano live Demeter Preprod prerequisites and acceptance transactions remain developer-controlled and unverified. Midnight work has not started.
 - Organizer GitHub access must be confirmed by 5 Dec, 11:59 PM.
 
 ## Branches
 
 - `main`: everything above.
-- `feature/p3-cardano-registry`: P3 Phase 6 local signer/submission/tooling plus prior phases are present for review.
+- `feature/p3-cardano-registry`: P3 Phase 6.1 Demeter compatibility plus prior phases are present for review.
 - `Invoice-List-Slice-Nadil` (local and remote): older slice of the invoice list work; check whether it is already in `main` before deleting.
 
 ## Log
 
+- **5 Dec**: P3 added explicit Demeter/legacy-Blockfrost Preprod selection, header-authenticated Demeter transport, network-magic verification, weighted request pacing and provider-safe live tooling. All 49 Cardano package tests pass offline. No credentials were generated and no live request or transaction was made.
 - **5 Dec**: P3 locally implemented Phase 6 demo signers, cryptographically verified witness merging, signed Blockfrost submission, wallet setup/readiness/preparation commands and a resumable opt-in Preprod smoke test. All 43 Cardano package tests pass. No credentials were generated and no live transaction was submitted; funded Preprod verification remains pending.
 - **2 Dec**: P3 implemented authenticated current-state queries, bounded confirmation polling, anchored Blockfrost history pagination and all registry event reconstruction. Duplicate lineages remain separate, malformed history and frozen replay-key collisions fail closed, and 32 Cardano package tests pass offline. Live Preprod behavior remains unverified.
 - **2 Dec**: P3 added Mesh builders for register, amend, pledge, default, close and cancel, with offline Plutus evaluation, blueprint loading and authenticated UTxO resolution. Live chain capabilities remain pending.
