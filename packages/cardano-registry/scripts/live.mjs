@@ -160,6 +160,29 @@ async function readiness() {
   return { ...data, signers, script };
 }
 
+async function verifyProvider() {
+  requirePreprod(false);
+  const provider = providerFromEnvironment(process.env);
+  const latest = await provider.fetchLatestBlock();
+  const parameters = await provider.parameters();
+  if (!latest || parameters.costModels[2].length === 0) stop("The configured provider did not return a usable Preprod Plutus V3 configuration.");
+  console.log(JSON.stringify({
+    network: "preprod", provider: process.env.CARDANO_PROVIDER,
+    latestBlock: { hash: latest.hash, height: latest.height, slot: latest.slot },
+    protocol: {
+      coinsPerUtxoSize: parameters.protocol.coinsPerUtxoSize,
+      collateralPercent: parameters.protocol.collateralPercent,
+      maxCollateralInputs: parameters.protocol.maxCollateralInputs,
+      maxTxExMem: parameters.protocol.maxTxExMem,
+      maxTxExSteps: parameters.protocol.maxTxExSteps,
+      priceMem: parameters.protocol.priceMem,
+      priceStep: parameters.protocol.priceStep,
+      plutusV3CostModelLength: parameters.costModels[2].length,
+    },
+    note: "Read-only provider verification; no wallet credentials or transactions were used.",
+  }, null, 2));
+}
+
 async function prepare() {
   requirePreprod(true);
   const role = process.argv[3];
@@ -334,7 +357,7 @@ async function smoke() {
   }
 }
 
-const commands = { setup, readiness, prepare, smoke };
+const commands = { setup, readiness, verifyProvider, prepare, smoke };
 const command = process.argv[2];
-if (!commands[command]) stop("Usage: live.mjs <setup|readiness|prepare|smoke>");
+if (!commands[command]) stop("Usage: live.mjs <setup|readiness|verify-provider|prepare|smoke>");
 await commands[command]();

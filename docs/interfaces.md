@@ -58,7 +58,7 @@ Every action's allowed role and status is in `actionRules` (`packages/shared/src
 | D4 | One **commitment** ties the two chains together. Only P4's `computeCommitment` produces it; everyone else treats it as 32 opaque bytes. |
 | D5 | Thresholds are fixed by currency: `MIN100K_LKR_V1` (LKR 100,000) and `MIN1K_USD_V1` (USD 1,000). The circuit hard-codes them. |
 | D6 | `CHAIN_MODE=fake` (default) makes the API use `FakeRegistry` and `FakeProver`; `CHAIN_MODE=real` uses P3's and P4's libraries. P1 flips this during integration. |
-| D7 | Cardano uses a Blockfrost-compatible Preprod API. **Demeter** is recommended; legacy Blockfrost remains selectable until its 30 Dec 2026 Preprod shutdown. P3 uses direct authenticated HTTP because Mesh 1.9.1 hides address-query failures. |
+| D7 | Cardano uses a Blockfrost-compatible Preprod API. **Demeter** is recommended; legacy Blockfrost remains selectable until its 30 Dec 2026 Preprod shutdown. P3 uses direct authenticated HTTP because Mesh 1.9.1 hides address-query failures. The frozen `createCardanoRegistry` remains unchanged; an additive provider-aware factory is proposed in the P3 README. |
 | D8 | `InvoiceVeilApi` in `apps/web/src/lib/api.ts` is **frozen**. The web app and API meet only there. |
 | D9 | All money in minor units; `bigint` inside libraries, `number` (safe integer) in JSON. Rates in basis points. |
 
@@ -257,6 +257,7 @@ Names are fixed; values go only in your local `.env` (never committed). Testnet 
 | `CHAIN_MODE` | API | `fake` (default) or `real` |
 | `CARDANO_NETWORK` | P3 | `preprod` |
 | `CARDANO_PROVIDER` | P2, P3 | explicit `demeter` (recommended) or `blockfrost` (legacy) |
+| `DEMETER_BASE_URL` | P3 | approved HTTPS Preprod endpoint, normally `https://cardano-preprod.blockfrost-m1.demeter.run/api/v0` |
 | `DEMETER_API_KEY` | P2, P3 | key for a Demeter Blockfrost port created on Preprod |
 | `BLOCKFROST_PROJECT_ID` | P2, P3 | legacy Preprod key, used only with `CARDANO_PROVIDER=blockfrost` |
 | `CARDANO_SUPPLIER_MNEMONIC`, `CARDANO_BUYER_MNEMONIC`, `CARDANO_LENDER_A_MNEMONIC`, `CARDANO_LENDER_B_MNEMONIC` | P3, API | demo test wallets (D2) |
@@ -266,6 +267,11 @@ Names are fixed; values go only in your local `.env` (never committed). Testnet 
 | `MIDNIGHT_CONTRACT_ADDRESS` | P4, API | deployed minimum-value contract |
 
 ---
+
+The Cardano live script does not auto-load the root `.env`; it reads the
+process environment. Load `.env` before exporting any secret override, or
+export all required variables directly. This ordering prevents an empty
+placeholder in `.env` from replacing an already-exported credential.
 
 ## 10. Known limits (say these honestly in the README)
 

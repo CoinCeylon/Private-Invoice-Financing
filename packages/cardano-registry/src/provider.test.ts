@@ -14,7 +14,7 @@ function withFetch(handler: typeof fetch) {
 test("Blockfrost adapter reads current protocol parameters and cost models", async () => {
   const restore = withFetch(async (_url, options) => {
     assert.equal((options?.headers as Record<string, string>).project_id, "preprodFixture");
-    return Response.json({ min_fee_a: 44, min_fee_b: 155381, price_mem: 0.0577, price_step: 0.0000721,
+    return Response.json({ protocol_major: 11, min_fee_a: 44, min_fee_b: 155381, price_mem: 0.0577, price_step: 0.0000721,
       coins_per_utxo_size: 4310, max_tx_size: 16384, max_val_size: 5000, collateral_percent: 150,
       max_collateral_inputs: 3, max_tx_ex_mem: "16000000", max_tx_ex_steps: "10000000000",
       cost_models_raw: { PlutusV1: [1], PlutusV2: [2], PlutusV3: [3] } });
@@ -257,8 +257,8 @@ test("Demeter uses the documented Preprod URL and header without putting its key
   const urls: string[] = [];
   const restore = withFetch(async (url, options) => {
     urls.push(String(url));
-    assert.equal((options?.headers as Record<string, string>)["dmtr-api-key"], secret);
-    assert.equal((options?.headers as Record<string, string>).project_id, undefined);
+    assert.equal((options?.headers as Record<string, string>).project_id, secret);
+    assert.equal((options?.headers as Record<string, string>)["dmtr-api-key"], undefined);
     if (String(url).endsWith("/genesis")) return Response.json({ network_magic: 1 });
     return Response.json({ hash: "ab".repeat(32), height: 123, slot: 456 });
   });
@@ -268,6 +268,33 @@ test("Demeter uses the documented Preprod URL and header without putting its key
     assert.deepEqual(urls, [`${DEMETER_PREPROD_URL}genesis`, `${DEMETER_PREPROD_URL}blocks/latest`]);
     assert.ok(urls.every(url => !url.includes(secret)));
   } finally { restore(); }
+});
+
+test("Demeter normalizes an explicit base URL and rejects unsafe endpoints or credentials", async () => {
+  const urls: string[] = [];
+  const restore = withFetch(async url => {
+    urls.push(String(url));
+    if (String(url).endsWith("/genesis")) return Response.json({ network_magic: 1 });
+    return Response.json({ hash: "ab".repeat(32), height: 1, slot: 2 });
+  });
+  try {
+    const provider = providerFromEnvironment({
+      CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "safe_key-1",
+      DEMETER_BASE_URL: "https://cardano-preprod.blockfrost-m1.demeter.run/api/v0/api/v0///",
+    });
+    await provider.fetchLatestBlock!();
+    assert.deepEqual(urls, [
+      "https://cardano-preprod.blockfrost-m1.demeter.run/api/v0/genesis",
+      "https://cardano-preprod.blockfrost-m1.demeter.run/api/v0/blocks/latest",
+    ]);
+  } finally { restore(); }
+  for (const environment of [
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "safe", DEMETER_BASE_URL: "http://cardano-preprod.blockfrost-m1.demeter.run/api/v0" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "safe key", DEMETER_BASE_URL: "https://cardano-preprod.blockfrost-m1.demeter.run/api/v0" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "safe", DEMETER_BASE_URL: "https://evil.example/api/v0" },
+  ]) {
+    assert.throws(() => providerFromEnvironment(environment), { code: "provider-unavailable" });
+  }
 });
 
 test("Demeter verifies the key-selected network from genesis evidence", async () => {
@@ -332,7 +359,7 @@ test("Demeter submits raw CBOR once and maps an empty access rejection", async (
       if (String(url).endsWith("/genesis")) return Response.json({ network_magic: 1 });
       submissions++;
       assert.equal(String(url), `${DEMETER_PREPROD_URL}tx/submit`);
-      assert.equal((options?.headers as Record<string, string>)["dmtr-api-key"], "opaque-key");
+      assert.equal((options?.headers as Record<string, string>).project_id, "opaque-key");
       assert.equal(Buffer.from(options?.body as Buffer).toString("hex"), "820001");
       return rejection ? new Response(null, { status: 401 }) : Response.json(txId);
     });

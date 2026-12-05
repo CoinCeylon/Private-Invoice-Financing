@@ -103,10 +103,28 @@ type TransportConfig = {
   verifyPreprod: boolean;
 };
 
-export const DEMETER_PREPROD_URL = "https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0/";
+export const DEMETER_PREPROD_URL = "https://cardano-preprod.blockfrost-m1.demeter.run/api/v0/";
+
+function demeterBaseUrl(value: string | undefined): string {
+  const raw = value?.trim() || DEMETER_PREPROD_URL;
+  let parsed: URL;
+  try { parsed = new URL(raw); } catch {
+    throw new RegistryError("provider-unavailable", "The Demeter base URL is invalid.");
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash ||
+      !["cardano-preprod.blockfrost-m1.demeter.run", "cardano-preprod.blockfrost-m1.dmtr.host"].includes(parsed.hostname)) {
+    throw new RegistryError("provider-unavailable", "The Demeter base URL is not an approved Preprod HTTPS endpoint.");
+  }
+  const path = parsed.pathname.replace(/\/+(?=\/|$)/g, "/").replace(/\/+$/, "");
+  if (path !== "" && path !== "/api/v0" && path !== "/api/v0/api/v0") {
+    throw new RegistryError("provider-unavailable", "The Demeter base URL must end at /api/v0.");
+  }
+  parsed.pathname = path === "/api/v0/api/v0" ? "/api/v0/" : `${path || "/api/v0"}/`;
+  return parsed.toString();
+}
 
 function requireCredential(value: string, provider: string): string {
-  if (typeof value !== "string" || !/^[\x21-\x7e]+$/.test(value)) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._~:-]+$/.test(value)) {
     throw new RegistryError("provider-unavailable", `A ${provider} Preprod credential is required.`);
   }
   return value;
@@ -400,6 +418,13 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
     async parameters() {
       const data = await request("epochs/latest/parameters") as Record<string, unknown>;
       const models = data.cost_models_raw as Record<string, number[]> | undefined;
+      if (data.protocol_major !== undefined && data.protocol_major !== 11) {
+        throw new RegistryError("provider-unavailable", "The provider returned unsupported Cardano protocol parameters.");
+      }
+      if (!models || ![models.PlutusV1, models.PlutusV2, models.PlutusV3].every(model =>
+        Array.isArray(model) && model.every(value => Number.isSafeInteger(value)))) {
+        throw new RegistryError("provider-unavailable", "The provider returned incomplete Plutus cost models.");
+      }
       return {
         protocol: {
           minFeeA: Number(data.min_fee_a), minFeeB: Number(data.min_fee_b),
@@ -410,7 +435,7 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
           maxCollateralInputs: Number(data.max_collateral_inputs),
           maxTxExMem: String(data.max_tx_ex_mem), maxTxExSteps: String(data.max_tx_ex_steps),
         },
-        costModels: [models?.PlutusV1 ?? [], models?.PlutusV2 ?? [], models?.PlutusV3 ?? []],
+        costModels: [models.PlutusV1, models.PlutusV2, models.PlutusV3],
       };
     },
     async evaluate(cbor) {
@@ -458,7 +483,7 @@ export function blockfrostProvider(projectId: string, options: ProviderOptions =
 export function demeterProvider(apiKey: string, options: ProviderOptions = {}): RegistryProvider {
   return compatibleProvider({
     base: DEMETER_PREPROD_URL,
-    authHeader: "dmtr-api-key",
+    authHeader: "project_id",
     credential: requireCredential(apiKey, "Demeter"),
     paceMs: 200,
     verifyPreprod: true,
@@ -472,7 +497,13 @@ export function providerFromEnvironment(
     throw new RegistryError("provider-unavailable", "CARDANO_NETWORK must explicitly be preprod.");
   }
   if (environment.CARDANO_PROVIDER === "demeter") {
-    return demeterProvider(environment.DEMETER_API_KEY ?? "", options);
+    return compatibleProvider({
+      base: demeterBaseUrl(environment.DEMETER_BASE_URL),
+      authHeader: "project_id",
+      credential: requireCredential(environment.DEMETER_API_KEY ?? "", "Demeter"),
+      paceMs: 200,
+      verifyPreprod: true,
+    }, options);
   }
   if (environment.CARDANO_PROVIDER === "blockfrost") {
     const projectId = environment.BLOCKFROST_PROJECT_ID ?? "";

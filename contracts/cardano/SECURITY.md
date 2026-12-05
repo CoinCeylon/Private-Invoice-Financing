@@ -131,12 +131,13 @@ Preprod demo wallets, not production key custody.
 Demeter is the recommended Preprod transport following Blockfrost's announced
 30 December 2026 Preprod shutdown. Provider choice is explicit and missing or
 unknown configuration fails closed. Direct Demeter calls use the
-`dmtr-api-key` header, never a credential-bearing URL; errors, manifests and
+`project_id` header, never a credential-bearing URL; errors, manifests and
 routine output omit both API keys and project IDs. The opaque Demeter key is
 not trusted to encode a network. Before other Demeter operations, `/genesis`
 must report Preprod network magic `1`.
 
-Demeter requests share a provider-level pacing queue. This constrains the
+Demeter requests use the verified `project_id` header and share a provider-level
+pacing queue. This constrains the
 four-worker history reconstruction and gives evaluation calls weight ten.
 Empty 401 and 429 responses remain provider failures, reads retry only within
 their overall deadline, and cached or delayed transaction absence remains a

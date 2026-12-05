@@ -19,6 +19,7 @@
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "wallet:setup": "pnpm run build && node scripts/live.mjs setup",
     "wallet:readiness": "pnpm run build && node scripts/live.mjs readiness",
+    "provider:verify": "pnpm run build && node scripts/live.mjs verify-provider",
     "wallet:prepare": "pnpm run build && node scripts/live.mjs prepare",
     "preprod:smoke": "pnpm run build && node scripts/live.mjs smoke"
   },

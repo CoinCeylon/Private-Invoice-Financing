@@ -34,6 +34,7 @@ internal provider selector instead:
 ```dotenv
 CARDANO_NETWORK=preprod
 CARDANO_PROVIDER=demeter
+DEMETER_BASE_URL=https://cardano-preprod.blockfrost-m1.demeter.run/api/v0
 DEMETER_API_KEY=your_opaque_demeter_port_key
 # BLOCKFROST_PROJECT_ID=preprod_legacy_key # with CARDANO_PROVIDER=blockfrost
 ```
@@ -56,6 +57,33 @@ addr_test1wzswt23hmm0l9qfypqcedsplqcrnr0l6k3em5xp8l6ad0rq9a726a
 
 No network request occurs during module import or factory construction.
 
+For a non-mutating provider check using the actual adapter (latest block,
+Preprod network-magic gate, protocol parameters and Plutus V3 cost-model
+availability), run:
+
+```bash
+pnpm --filter @invoice-veil/cardano-registry provider:verify
+```
+
+This command does not load wallet credentials, request funds, build a
+transaction or submit anything.
+
+The live script does not automatically load the repository root `.env`; it
+uses variables already present in the process environment. If using the local
+file, load it before setting any shell-held secrets, then export the secret
+afterward so an empty placeholder cannot overwrite it:
+
+```bash
+set -a
+source .env
+set +a
+export DEMETER_API_KEY='your-secret-from-an-approved-secret-store'
+pnpm --filter @invoice-veil/cardano-registry provider:verify
+```
+
+Alternatively export the required variables directly. Do not source `.env`
+after exporting a credential.
+
 ## Internal modules
 
 `blueprint.ts` verifies script identity. `encoding.ts` serializes and decodes
@@ -76,9 +104,11 @@ incorrectly authorize registration.
 ## Provider compatibility
 
 Both transports use the same response validation and registry semantics.
-Demeter direct calls use `dmtr-api-key` against
-`https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0/`; the credential is
-never embedded in a URL. Mesh 1.9.1 was inspected: its custom-URL constructor
+Demeter direct calls use the verified `project_id` header against
+`https://cardano-preprod.blockfrost-m1.demeter.run/api/v0/`; the credential is
+never embedded in a URL. The base URL is configurable but restricted to the
+approved HTTPS Preprod Demeter hosts and is normalized to one `/api/v0/` prefix.
+Mesh 1.9.1 was inspected: its custom-URL constructor
 sets only an Axios base URL and cannot set a provider key header, which is why
 the package keeps its existing direct transport. This also avoids exposing the
 complete credential-bearing URL described for Mesh interoperability.
@@ -234,6 +264,7 @@ pnpm --filter @invoice-veil/cardano-registry wallet:setup
 
 export CARDANO_NETWORK=preprod
 export CARDANO_PROVIDER=demeter
+export DEMETER_BASE_URL=https://cardano-preprod.blockfrost-m1.demeter.run/api/v0
 export DEMETER_API_KEY=your_opaque_demeter_port_key
 
 # Read-only balances, usable UTxOs, protocol-derived fee/collateral bounds.
@@ -292,6 +323,7 @@ After all three readiness entries report `ready: true`:
 ```bash
 export CARDANO_NETWORK=preprod
 export CARDANO_PROVIDER=demeter
+export DEMETER_BASE_URL=https://cardano-preprod.blockfrost-m1.demeter.run/api/v0
 export DEMETER_API_KEY=your_opaque_demeter_port_key
 export CARDANO_LIVE_TEST=true
 export CARDANO_CONFIRMATION_TIMEOUT_MS=120000
@@ -369,7 +401,26 @@ Provider choice must be explicit in P2 server configuration. The frozen
 `createCardanoRegistry` configuration remains the legacy Blockfrost factory;
 the current Demeter selector is internal to P3 live tooling, so P2 should not
 switch `CHAIN_MODE=real` to Demeter until an additive public configuration
-factory is approved. Provider transport, authentication, rate-limit exhaustion
+factory is approved. The smallest backward-compatible proposal is:
+
+```ts
+export interface CardanoProviderConfig {
+  network: "preprod";
+  provider: "demeter" | "blockfrost";
+  credential: string;
+  baseUrl?: string;
+}
+
+export function createCardanoRegistryWithProvider(
+  config: CardanoProviderConfig,
+): CardanoRegistry;
+```
+
+It would be an additive export; the existing `createCardanoRegistry({ network,
+blockfrostProjectId })` signature remains unchanged. P2 should pass
+`{ network: "preprod", provider: "demeter", credential:
+process.env.DEMETER_API_KEY!, baseUrl: process.env.DEMETER_BASE_URL }` only
+after team approval. Provider transport, authentication, rate-limit exhaustion
 and malformed API responses map to `provider-unavailable`. Authenticated but ambiguous or
 internally inconsistent chain evidence maps to `submit-failed`. A missing
 current entry returns `null`; a transaction absent until its polling deadline
