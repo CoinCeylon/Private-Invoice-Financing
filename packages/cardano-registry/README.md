@@ -36,11 +36,18 @@ CARDANO_NETWORK=preprod
 CARDANO_PROVIDER=demeter
 DEMETER_BASE_URL=https://cardano-preprod.blockfrost-m1.demeter.run/api/v0
 DEMETER_API_KEY=your_opaque_demeter_port_key
+# Leave empty for the backward-compatible provider evaluator; set to ogmios to use Ogmios V7.
+CARDANO_EVALUATOR=ogmios
+OGMIOS_URL=https://cardano-preprod-v7.ogmios-m1.dmtr.host
+OGMIOS_API_KEY=your_opaque_ogmios_port_key
 # BLOCKFROST_PROJECT_ID=preprod_legacy_key # with CARDANO_PROVIDER=blockfrost
 ```
 
 Selection is mandatory; credentials are never cross-used and there is no
-fallback. Demeter keys do not need a `preprod` prefix. The selector performs no
+fallback. `CARDANO_EVALUATOR` is optional: when empty, the existing evaluator
+for the selected query provider is retained; when set to `ogmios`, the
+independent Ogmios V7 adapter handles evaluation only. There is no automatic
+fallback between evaluators. Demeter keys do not need a `preprod` prefix. The selector performs no
 network request until an operation starts, then verifies `/genesis` reports
 Preprod network magic `1`; the key, not merely the hostname, determines the
 network served by Demeter. The factory loads
@@ -98,6 +105,17 @@ pnpm --filter @invoice-veil/cardano-registry provider:verify
 Alternatively export the required variables directly. Do not source `.env`
 after exporting a credential.
 
+To select the independent Ogmios V7 evaluator for a read-only verification,
+set it explicitly and keep its credential separate from the Demeter key:
+
+```bash
+export CARDANO_EVALUATOR=ogmios
+export OGMIOS_URL=https://cardano-preprod-v7.ogmios-m1.dmtr.host
+export OGMIOS_API_KEY='your-ogmios-secret-from-an-approved-secret-store'
+pnpm --filter @invoice-veil/cardano-registry provider:verify
+pnpm --filter @invoice-veil/cardano-registry provider:evaluate
+```
+
 ## Internal modules
 
 `blueprint.ts` verifies script identity. `encoding.ts` serializes and decodes
@@ -141,6 +159,15 @@ complete credential-bearing URL described for Mesh interoperability.
 | Evaluation | `POST /utils/txs/evaluate` | Demeter sends the unquoted transaction CBOR hex body with `Content-Type: application/cbor`; the response maps direct or nested spend/mint budgets. The documented endpoint does not accept an additional UTxO set, so inputs are resolved from the transaction. Counts as ten requests. |
 | Evaluation (legacy Blockfrost) | `POST /utils/txs/evaluate/utxos` | Blockfrost compatibility remains on the JSON endpoint with the empty additional-UTxO set. |
 | Submission | `POST /tx/submit` | Supported as raw `application/cbor`; returned ID must match the local body ID. |
+
+When `CARDANO_EVALUATOR=ogmios`, the query and submission provider remains
+Demeter Blockfrost while Ogmios V7 is used only for `evaluateTransaction` over
+HTTP JSON-RPC. The adapter verifies the Ogmios request ID, method, response
+shape, Preprod Shelley `networkMagic`, and current tip. Confirmed ledger inputs
+are resolved by Ogmios; unknown or spent inputs fail explicitly rather than
+being replaced with fabricated additional UTxOs. Ogmios requests are queued
+sequentially for the free-tier one-connection limit and retry only bounded
+transient transport failures.
 
 Demeter documents short shared caches: address and latest-epoch responses can
 lag by about 20 seconds, while transactions, scripts and assets can lag by a
@@ -378,10 +405,12 @@ replacement.
 
 Phase 6B funding distribution has been confirmed by the developer. Phase 6C
 then exposed a Demeter evaluator incompatibility during the live smoke path;
-the current Phase 6C.1 transport hotfix is covered offline, while a fresh
-read-only evaluator check remains the next live verification. The existing
-failed smoke manifest is evidence to reconcile, not permission to create a
-replacement registration.
+the current Phase 6C.1 and 6C.2 evaluator adapters are covered offline, while a fresh
+read-only Ogmios evaluator check remains the next live verification. The existing
+failed smoke manifest now records a confirmed registration and no pledge
+transaction. Preserve it and reconcile it through read-only queries; do not
+create a replacement registration. An approved continuation may resume the
+pledge stage only after the Ogmios diagnostic succeeds.
 
 After all three readiness entries report `ready: true`:
 

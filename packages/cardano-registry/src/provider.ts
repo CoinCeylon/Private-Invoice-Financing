@@ -1,5 +1,7 @@
 import { RegistryError } from "@invoice-veil/shared";
 import type { Action, Protocol, UTxO } from "@meshsdk/core";
+import type { EvaluatorAdapter, EvaluatorVerification } from "./evaluator.js";
+import { ogmiosEvaluator } from "./evaluator.js";
 
 export interface BuildParameters {
   protocol: Partial<Protocol> & Pick<Protocol, "minFeeA" | "minFeeB" | "priceMem" | "priceStep" |
@@ -52,6 +54,8 @@ export interface RegistryProvider {
   fetchTransactionCbor?(txHash: string): Promise<string | null>;
   submitTx?(cbor: string, expectedTxId: string): Promise<string>;
   wait?(milliseconds: number): Promise<void>;
+  readonly evaluatorName?: string;
+  verifyNetwork?(): Promise<EvaluatorVerification | null>;
 }
 
 type BlockfrostOutput = {
@@ -93,6 +97,7 @@ type BlockfrostInput = BlockfrostOutput & {
 
 type ProviderOptions = {
   sleep?: (milliseconds: number) => Promise<void>;
+  evaluator?: EvaluatorAdapter;
 };
 
 type TransportConfig = {
@@ -102,6 +107,7 @@ type TransportConfig = {
   provider: "blockfrost" | "demeter";
   paceMs: number;
   verifyPreprod: boolean;
+  evaluator?: EvaluatorAdapter;
 };
 
 export const DEMETER_PREPROD_URL = "https://cardano-preprod.blockfrost-m1.demeter.run/api/v0/";
@@ -144,6 +150,7 @@ function diagnostic(value: string, secret?: string): string {
  */
 function compatibleProvider(config: TransportConfig, options: ProviderOptions = {}): RegistryProvider {
   const { base, authHeader, credential, provider } = config;
+  const evaluator = config.evaluator ?? options.evaluator;
   const sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
   let nextRequestAt = 0;
   let pacing = Promise.resolve();
@@ -346,6 +353,11 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
   }
 
   return {
+    evaluatorName: evaluator?.name ?? provider,
+    async verifyNetwork() {
+      await ensurePreprod(20_000);
+      return evaluator ? evaluator.verify() : null;
+    },
     async fetchAddressUTxOs(address, asset) {
       const results: UTxO[] = [];
       const path = `addresses/${address}/utxos${asset ? "/" + asset : ""}`;
@@ -550,7 +562,11 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
         costModels: [models.PlutusV1, models.PlutusV2, models.PlutusV3],
       };
     },
-    async evaluate(cbor) {
+    async evaluate(cbor, inputs) {
+      if (evaluator) {
+        await ensurePreprod(20_000);
+        return evaluator.evaluate(cbor, inputs);
+      }
       if (provider === "demeter") return demeterEvaluation(cbor);
       return mapEvaluation(await request("utils/txs/evaluate/utxos", { cbor, additionalUtxoSet: [] }, false, 20_000, 10));
     },
@@ -585,6 +601,13 @@ export function providerFromEnvironment(
   if (environment.CARDANO_NETWORK !== "preprod") {
     throw new RegistryError("provider-unavailable", "CARDANO_NETWORK must explicitly be preprod.");
   }
+  const evaluatorSelection = environment.CARDANO_EVALUATOR?.trim();
+  if (evaluatorSelection && evaluatorSelection !== "ogmios") {
+    throw new RegistryError("provider-unavailable", "CARDANO_EVALUATOR must be ogmios when explicitly configured.");
+  }
+  const evaluator = evaluatorSelection === "ogmios"
+    ? ogmiosEvaluator(environment.OGMIOS_URL ?? "", environment.OGMIOS_API_KEY ?? "", options)
+    : undefined;
   if (environment.CARDANO_PROVIDER === "demeter") {
     return compatibleProvider({
       base: demeterBaseUrl(environment.DEMETER_BASE_URL),
@@ -593,6 +616,7 @@ export function providerFromEnvironment(
       provider: "demeter",
       paceMs: 200,
       verifyPreprod: true,
+      evaluator,
     }, options);
   }
   if (environment.CARDANO_PROVIDER === "blockfrost") {
@@ -600,7 +624,15 @@ export function providerFromEnvironment(
     if (!/^preprod[A-Za-z0-9]+$/.test(projectId)) {
       throw new RegistryError("provider-unavailable", "A Blockfrost Preprod project ID is required.");
     }
-    return blockfrostProvider(projectId, options);
+    return compatibleProvider({
+      base: "https://cardano-preprod.blockfrost.io/api/v0/",
+      authHeader: "project_id",
+      credential: requireCredential(projectId, "Blockfrost"),
+      provider: "blockfrost",
+      paceMs: 0,
+      verifyPreprod: false,
+      evaluator,
+    }, options);
   }
   throw new RegistryError("provider-unavailable", "CARDANO_PROVIDER must explicitly be demeter or blockfrost.");
 }

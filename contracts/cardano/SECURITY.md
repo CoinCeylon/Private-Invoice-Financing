@@ -185,6 +185,28 @@ failures map to `provider-unavailable`.
 Preprod data without signing, submitting, funding or writing a manifest. It is
 the required live compatibility diagnostic before any smoke continuation.
 
+## Phase 6C.2 hybrid evaluator controls
+
+The query and submission transport remains the selected Blockfrost-compatible
+provider. Setting `CARDANO_EVALUATOR=ogmios` composes an independent Ogmios V7
+HTTP JSON-RPC evaluator without changing transaction submission. The Ogmios
+URL is restricted to the approved HTTPS Preprod V7 hostname and the
+`dmtr-api-key` is kept in a header. JSON-RPC IDs are unique and correlated;
+redirects, authenticated URLs, malformed responses, oversized responses and
+wrong network magic fail closed.
+
+Ogmios maps only schema-shaped `spend` and `mint` redeemers with safe,
+non-negative memory/CPU units. Duplicate, unexpected or empty results fail
+closed. Script execution failures are distinguished from unknown inputs,
+unsupported eras, malformed transactions, unsynchronized nodes,
+authentication failures, rate limits and unknown evaluator errors. Confirmed
+ledger inputs are not replaced with synthetic additional UTxOs.
+
+The evaluator queue permits one request at a time and retries only bounded
+transient transport failures. Ogmios has no submission implementation in this
+package. Empty `CARDANO_EVALUATOR` preserves the pre-existing Demeter or
+Blockfrost evaluator behavior.
+
 P4 continues to compute and interpret the opaque commitment, including fresh
 salt on amendments, and verifies proofs on Midnight. P2 should match a verified
 proof to the confirmed registry commitment.

@@ -257,8 +257,11 @@ Names are fixed; values go only in your local `.env` (never committed). Testnet 
 | `CHAIN_MODE` | API | `fake` (default) or `real` |
 | `CARDANO_NETWORK` | P3 | `preprod` |
 | `CARDANO_PROVIDER` | P2, P3 | explicit `demeter` (recommended) or `blockfrost` (legacy) |
+| `CARDANO_EVALUATOR` | P3 | optional `ogmios`; empty preserves the selected provider's evaluator |
 | `DEMETER_BASE_URL` | P3 | approved HTTPS Preprod endpoint, normally `https://cardano-preprod.blockfrost-m1.demeter.run/api/v0` |
 | `DEMETER_API_KEY` | P2, P3 | key for a Demeter Blockfrost port created on Preprod |
+| `OGMIOS_URL` | P3 | approved HTTPS Preprod Ogmios V7 endpoint |
+| `OGMIOS_API_KEY` | P3 | independent Ogmios `dmtr-api-key` credential, used only when `CARDANO_EVALUATOR=ogmios` |
 | `BLOCKFROST_PROJECT_ID` | P2, P3 | legacy Preprod key, used only with `CARDANO_PROVIDER=blockfrost` |
 | `CARDANO_SUPPLIER_MNEMONIC`, `CARDANO_BUYER_MNEMONIC`, `CARDANO_LENDER_A_MNEMONIC`, `CARDANO_LENDER_B_MNEMONIC` | P3, API | demo test wallets (D2) |
 | `MIDNIGHT_PROOF_SERVER_URL` | P4 | `http://localhost:6300` (`http://proof-server:6300` in the dev container) |

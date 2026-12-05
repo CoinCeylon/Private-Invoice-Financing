@@ -268,6 +268,206 @@ test("provider selection is explicit and fails closed without matching credentia
   }
 });
 
+test("Ogmios evaluator selection is explicit and independent from the query provider", () => {
+  assert.equal(providerFromEnvironment({
+    CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-key",
+  }).evaluatorName, "demeter");
+  const provider = providerFromEnvironment({
+    CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-key",
+    CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host",
+    OGMIOS_API_KEY: "ogmios-key",
+  });
+  assert.equal(provider.evaluatorName, "ogmios");
+  for (const environment of [
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-key", CARDANO_EVALUATOR: "unknown" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-key", CARDANO_EVALUATOR: "ogmios" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-key", CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "http://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-key" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-key", CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://user:pass@cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-key" },
+    { CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-key", CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://evil.example", OGMIOS_API_KEY: "ogmios-key" },
+  ]) {
+    assert.throws(() => providerFromEnvironment(environment), { code: "provider-unavailable" });
+  }
+});
+
+test("Ogmios sends correlated JSON-RPC requests, verifies Preprod, and maps V7 budgets", async () => {
+  const requests: Array<{ method: string; id: unknown; params?: unknown }> = [];
+  const restore = withFetch(async (url, options) => {
+    if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+    const request = JSON.parse(String(options?.body));
+    requests.push(request);
+    assert.equal(options?.method, "POST");
+    assert.equal((options?.headers as Record<string, string>)["dmtr-api-key"], "ogmios-secret");
+    assert.equal((options?.headers as Record<string, string>)["Content-Type"], "application/json");
+    assert.equal(request.jsonrpc, "2.0");
+    if (request.method === "queryNetwork/tip") {
+      return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id,
+        result: { tip: { id: "ab".repeat(32), slot: 140807654 } } });
+    }
+    if (request.method === "queryNetwork/genesisConfiguration") {
+      assert.deepEqual(request.params, { era: "shelley" });
+      return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id,
+        result: { networkMagic: 1 } });
+    }
+    assert.equal(request.method, "evaluateTransaction");
+    assert.deepEqual(request.params, { transaction: { cbor: "820001" } });
+    return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id,
+      result: [
+        { validator: "mint:0", budget: { memory: 123, cpu: 456 } },
+        { validator: "spend:1", budget: { memory: 7, cpu: 8 } },
+      ] });
+  });
+  try {
+    const provider = providerFromEnvironment({
+      CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+      CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host",
+      OGMIOS_API_KEY: "ogmios-secret",
+    }, { sleep: async () => undefined });
+    assert.deepEqual(await provider.evaluate("820001", []), [
+      { tag: "MINT", index: 0, budget: { mem: 123, steps: 456 } },
+      { tag: "SPEND", index: 1, budget: { mem: 7, steps: 8 } },
+    ]);
+    const verification = await provider.verifyNetwork!();
+    assert.equal(verification?.networkMagic, 1);
+    assert.equal(verification?.tip.slot, 140807654);
+    assert.equal(verification?.synchronized, true);
+    assert.deepEqual(requests.map(request => request.method), [
+      "evaluateTransaction", "queryNetwork/tip", "queryNetwork/genesisConfiguration",
+    ]);
+    assert.equal(new Set(requests.map(request => String(request.id))).size, requests.length);
+  } finally { restore(); }
+});
+
+test("Ogmios rejects correlation, malformed and duplicate redeemer responses without fallback", async () => {
+  const responses = [
+    { jsonrpc: "2.0", method: "evaluateTransaction", id: "wrong", result: [] },
+    { jsonrpc: "2.0", method: "evaluateTransaction", id: "ignored", result: [{ validator: "certificate:0", budget: { memory: 1, cpu: 2 } }] },
+    { jsonrpc: "2.0", method: "evaluateTransaction", id: "ignored", result: [{ validator: "mint:0", budget: { memory: 1, cpu: 2 } }, { validator: "mint:0", budget: { memory: 3, cpu: 4 } }] },
+  ];
+  for (const body of responses) {
+    const restore = withFetch(async (url, options) => {
+      if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+      const request = JSON.parse(String(options?.body));
+      assert.equal(String(url), "https://cardano-preprod-v7.ogmios-m1.dmtr.host/");
+      return Response.json({ ...body, id: body.id === "ignored" ? request.id : body.id });
+    });
+    try {
+      const provider = providerFromEnvironment({
+        CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+        CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-secret",
+      }, { sleep: async () => undefined });
+      await assert.rejects(provider.evaluate("820001", []), { code: "provider-unavailable" });
+    } finally { restore(); }
+  }
+});
+
+test("Ogmios preserves structured error classes and bounded transient retries", async () => {
+  const cases = [
+    [{ code: "ScriptExecutionFailure", message: "validator failed" }, "script-rejected"],
+    [{ code: "UnknownOutputReference", message: "input already spent" }, "not-found"],
+    [{ code: "UnsupportedEra", message: "unsupported era" }, "provider-unavailable"],
+  ] as const;
+  for (const [errorBody, code] of cases) {
+    const restore = withFetch(async (url, options) => {
+      if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+      const request = JSON.parse(String(options?.body));
+      return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id, error: errorBody });
+    });
+    try {
+      const provider = providerFromEnvironment({
+        CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+        CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-secret",
+      }, { sleep: async () => undefined });
+      await assert.rejects(provider.evaluate("820001", []), { code });
+    } finally { restore(); }
+  }
+  for (const status of [401, 429, 500]) {
+    let calls = 0;
+    const restore = withFetch(async (url, options) => {
+      calls++;
+      if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+      const request = JSON.parse(String(options?.body));
+      return new Response(JSON.stringify({ error: "ogmios-secret 820001" }), { status, headers: { "retry-after": "0" } });
+    });
+    try {
+      const provider = providerFromEnvironment({
+        CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+        CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-secret",
+      }, { sleep: async () => undefined });
+      await assert.rejects(provider.evaluate("820001", []), error => {
+        assert.ok(error instanceof RegistryError);
+        assert.equal(error.code, "provider-unavailable");
+        assert.doesNotMatch(error.message, /ogmios-secret|820001/);
+        assert.doesNotMatch(error.detail ?? "", /ogmios-secret|820001/);
+        return true;
+      });
+      assert.equal(calls, status === 401 ? 2 : 4);
+    } finally { restore(); }
+  }
+
+  let calls = 0;
+  const timeoutRestore = withFetch(async url => {
+    calls++;
+    if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+    throw new TypeError("timeout");
+  });
+  try {
+    const provider = providerFromEnvironment({
+      CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+      CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-secret",
+    }, { sleep: async () => undefined });
+    await assert.rejects(provider.evaluate("820001", []), error => {
+      assert.ok(error instanceof RegistryError);
+      assert.equal(error.code, "provider-unavailable");
+      assert.match(error.message, /category=network/);
+      return true;
+    });
+    assert.equal(calls, 4);
+  } finally { timeoutRestore(); }
+});
+
+test("Ogmios rejects a non-Preprod Shelley genesis response", async () => {
+  const restore = withFetch(async (url, options) => {
+    if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+    const request = JSON.parse(String(options?.body));
+    if (request.method === "queryNetwork/tip") {
+      return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id,
+        result: { tip: { id: "ab".repeat(32), slot: 1 } } });
+    }
+    return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id,
+      result: { networkMagic: 2 } });
+  });
+  try {
+    const provider = providerFromEnvironment({
+      CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+      CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-secret",
+    }, { sleep: async () => undefined });
+    await assert.rejects(provider.verifyNetwork!(), { code: "provider-unavailable" });
+  } finally { restore(); }
+});
+
+test("Ogmios evaluator requests are serialized on the free-tier connection", async () => {
+  let active = 0;
+  let maximum = 0;
+  const restore = withFetch(async (url, options) => {
+    if (String(url).endsWith("/api/v0/genesis")) return Response.json({ network_magic: 1 });
+    const request = JSON.parse(String(options?.body));
+    active++;
+    maximum = Math.max(maximum, active);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active--;
+    return Response.json({ jsonrpc: "2.0", method: request.method, id: request.id,
+      result: [{ validator: "mint:0", budget: { memory: 1, cpu: 2 } }] });
+  });
+  try {
+    const provider = providerFromEnvironment({
+      CARDANO_NETWORK: "preprod", CARDANO_PROVIDER: "demeter", DEMETER_API_KEY: "demeter-secret",
+      CARDANO_EVALUATOR: "ogmios", OGMIOS_URL: "https://cardano-preprod-v7.ogmios-m1.dmtr.host", OGMIOS_API_KEY: "ogmios-secret",
+    }, { sleep: async () => undefined });
+    await Promise.all([provider.evaluate("820001", []), provider.evaluate("820001", [])]);
+    assert.equal(maximum, 1);
+  } finally { restore(); }
+});
+
 test("Demeter uses the documented Preprod URL and header without putting its key in the URL", async () => {
   const secret = "dmtr-secret-without-network-prefix";
   const urls: string[] = [];

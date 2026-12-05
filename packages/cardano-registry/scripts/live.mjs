@@ -166,10 +166,12 @@ async function verifyProvider() {
   const provider = providerFromEnvironment(process.env);
   const latest = await provider.fetchLatestBlock();
   const parameters = await provider.parameters();
+  const evaluatorNetwork = await provider.verifyNetwork?.();
   if (!latest || parameters.costModels[2].length === 0) stop("The configured provider did not return a usable Preprod Plutus V3 configuration.");
   console.log(JSON.stringify({
-    network: "preprod", provider: process.env.CARDANO_PROVIDER,
+    network: "preprod", provider: process.env.CARDANO_PROVIDER, evaluator: provider.evaluatorName,
     latestBlock: { hash: latest.hash, height: latest.height, slot: latest.slot },
+    evaluatorNetwork,
     protocol: {
       coinsPerUtxoSize: parameters.protocol.coinsPerUtxoSize,
       collateralPercent: parameters.protocol.collateralPercent,
@@ -194,6 +196,7 @@ async function evaluateProvider() {
   const signers = await signersFrom(mnemonics);
   const { script, checksum } = await blueprintIdentity();
   const provider = providerFromEnvironment(process.env);
+  const evaluatorNetwork = await provider.verifyNetwork?.();
   const registry = createRegistry(script, provider);
   const tx = await registry.register({
     invoiceKey: randomBytes(32).toString("hex"),
@@ -202,8 +205,9 @@ async function evaluateProvider() {
     buyer: signers.buyer.keyHash,
   });
   console.log(JSON.stringify({
-    network: "preprod", provider: process.env.CARDANO_PROVIDER,
+    network: "preprod", provider: process.env.CARDANO_PROVIDER, evaluator: provider.evaluatorName,
     validatorHash: script.policyId, blueprintSha256: checksum,
+    evaluatorNetwork,
     status: "evaluated", ...transactionMetrics(tx),
     note: "Read-only synthetic registration evaluation; no signature, submission, or run manifest was created.",
   }, null, 2));
