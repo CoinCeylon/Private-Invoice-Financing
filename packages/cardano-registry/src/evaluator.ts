@@ -94,33 +94,104 @@ function classifyRpcError(value: unknown): { code: "script-rejected" | "not-foun
 }
 
 function mapEvaluation(value: unknown): Evaluation {
-  const result = value;
-  if (!Array.isArray(result) || result.length === 0) {
-    throw new RegistryError("provider-unavailable", "The Ogmios evaluation result is empty or malformed.");
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new RegistryError(
+      "provider-unavailable",
+      "The Ogmios evaluation result is empty or malformed."
+    );
   }
+
   const seen = new Set<string>();
-  return result.map(entry => {
-    const row = object(entry, "The Ogmios evaluation redeemer is malformed.");
-    if (typeof row.validator !== "string" || seen.has(row.validator)) {
-      throw new RegistryError("provider-unavailable", "The Ogmios evaluation contains a duplicate or malformed redeemer pointer.");
+
+  return value.map(entry => {
+    const row = object(
+      entry,
+      "The Ogmios evaluation redeemer is malformed."
+    );
+
+    let purpose: unknown;
+    let index: unknown;
+
+    // Legacy string-based pointer.
+    if (typeof row.validator === "string") {
+      const match = /^(spend|mint):(\d+)$/.exec(row.validator);
+
+      if (!match) {
+        throw new RegistryError(
+          "provider-unavailable",
+          "Invalid Ogmios string redeemer pointer."
+        );
+      }
+
+      purpose = match[1];
+      index = Number(match[2]);
+    } else {
+      // Structured Ogmios redeemer pointer.
+      const pointer = object(
+        row.validator,
+        "The Ogmios redeemer pointer is malformed."
+      );
+
+      purpose = pointer.purpose;
+      index = pointer.index;
     }
-    seen.add(row.validator);
-    const match = /^(spend|mint):(\d+)$/.exec(row.validator);
-    if (!match) throw new RegistryError("provider-unavailable", "The Ogmios evaluation returned an unexpected redeemer purpose.");
-    if (!Number.isSafeInteger(Number(match[2]))) {
-      throw new RegistryError("provider-unavailable", "The Ogmios redeemer index is outside the safe integer range.");
+
+    if (purpose !== "spend" && purpose !== "mint") {
+      throw new RegistryError(
+        "provider-unavailable",
+        "The Ogmios evaluation returned an unexpected redeemer purpose."
+      );
     }
-    const budget = object(row.budget, "The Ogmios execution budget is malformed.");
-    if (!safeInteger(budget.memory) || !safeInteger(budget.cpu)) {
-      throw new RegistryError("provider-unavailable", "The Ogmios execution budget is outside the safe integer range.");
+
+    if (
+      typeof index !== "number" ||
+      !Number.isSafeInteger(index) ||
+      index < 0
+    ) {
+      throw new RegistryError(
+        "provider-unavailable",
+        "The Ogmios redeemer index is invalid."
+      );
     }
+
+    const key = `${purpose}:${index}`;
+
+    if (seen.has(key)) {
+      throw new RegistryError(
+        "provider-unavailable",
+        "The Ogmios evaluation contains a duplicate redeemer pointer."
+      );
+    }
+
+    seen.add(key);
+
+    const budget = object(
+      row.budget,
+      "The Ogmios execution budget is malformed."
+    );
+
+    if (
+      !safeInteger(budget.memory) ||
+      !safeInteger(budget.cpu)
+    ) {
+      throw new RegistryError(
+        "provider-unavailable",
+        "The Ogmios execution budget is outside the safe integer range."
+      );
+    }
+
     return {
-      tag: match[1] === "spend" ? "SPEND" : "MINT",
-      index: Number(match[2]),
-      budget: { mem: budget.memory, steps: budget.cpu },
+      tag: purpose === "spend" ? "SPEND" : "MINT",
+      index,
+      budget: {
+        mem: budget.memory,
+        steps: budget.cpu,
+      },
     };
   });
 }
+
+
 
 function tip(value: unknown): { id: string; slot: number; blockNo?: number } {
   const root = object(value, "The Ogmios network tip response is malformed.");
