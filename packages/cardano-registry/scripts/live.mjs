@@ -184,6 +184,31 @@ async function verifyProvider() {
   }, null, 2));
 }
 
+/**
+ * Build and evaluate one synthetic registration using current provider data.
+ * This command deliberately stops before signing, submitting, or writing a run manifest.
+ */
+async function evaluateProvider() {
+  requirePreprod(false);
+  const mnemonics = await loadMnemonics();
+  const signers = await signersFrom(mnemonics);
+  const { script, checksum } = await blueprintIdentity();
+  const provider = providerFromEnvironment(process.env);
+  const registry = createRegistry(script, provider);
+  const tx = await registry.register({
+    invoiceKey: randomBytes(32).toString("hex"),
+    commitment: randomBytes(32).toString("hex"),
+    supplier: signers.supplier.keyHash,
+    buyer: signers.buyer.keyHash,
+  });
+  console.log(JSON.stringify({
+    network: "preprod", provider: process.env.CARDANO_PROVIDER,
+    validatorHash: script.policyId, blueprintSha256: checksum,
+    status: "evaluated", ...transactionMetrics(tx),
+    note: "Read-only synthetic registration evaluation; no signature, submission, or run manifest was created.",
+  }, null, 2));
+}
+
 async function prepare() {
   requirePreprod(true);
   const role = process.argv[3];
@@ -496,6 +521,7 @@ const commands = {
   setup,
   readiness,
   "verify-provider": verifyProvider,
+  "evaluate-provider": evaluateProvider,
   prepare,
   distribute,
   smoke,
@@ -504,7 +530,7 @@ const commands = {
 const command = process.argv[2];
 
 if (!Object.hasOwn(commands, command)) {
-  stop("Usage: live.mjs <setup|readiness|verify-provider|prepare|distribute|smoke>");
+  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|prepare|distribute|smoke>");
 }
 
 await commands[command]();

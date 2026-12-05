@@ -68,6 +68,20 @@ pnpm --filter @invoice-veil/cardano-registry provider:verify
 This command does not load wallet credentials, request funds, build a
 transaction or submit anything.
 
+To exercise the live evaluator without signing or submitting, build one
+synthetic registration from the existing wallet identities and current
+provider UTxOs/parameters:
+
+```bash
+pnpm --filter @invoice-veil/cardano-registry provider:evaluate
+```
+
+This command performs a read-only provider evaluation and does not create a
+run manifest. It requires the three existing demo-wallet credentials and a
+configured Preprod provider, but never prints them. Do not use the smoke
+command to repeat an unresolved registration until its original transaction
+ID has been reconciled with read-only queries.
+
 The live script does not automatically load the repository root `.env`; it
 uses variables already present in the process environment. If using the local
 file, load it before setting any shell-held secrets, then export the secret
@@ -124,7 +138,8 @@ complete credential-bearing URL described for Mesh interoperability.
 | Inputs and outputs | `GET /txs/{hash}/utxos` | Supported; collateral and reference flags are authenticated where supplied. |
 | Inline/redeemer data | `GET /scripts/datum/{hash}/cbor`, `GET /txs/{hash}/redeemers` | Supported; historical completeness depends on retained indexed history. Missing evidence is never fabricated. |
 | Transaction CBOR | `GET /txs/{hash}/cbor` | Supported and hash-checked by the event indexer. |
-| Evaluation | `POST /utils/txs/evaluate/utxos` | Supported alongside `/evaluate`; JSON CBOR/additional-UTxO requests and nested or direct results are accepted. Counts as ten requests. |
+| Evaluation | `POST /utils/txs/evaluate` | Demeter sends the unquoted transaction CBOR hex body with `Content-Type: application/cbor`; the response maps direct or nested spend/mint budgets. The documented endpoint does not accept an additional UTxO set, so inputs are resolved from the transaction. Counts as ten requests. |
+| Evaluation (legacy Blockfrost) | `POST /utils/txs/evaluate/utxos` | Blockfrost compatibility remains on the JSON endpoint with the empty additional-UTxO set. |
 | Submission | `POST /tx/submit` | Supported as raw `application/cbor`; returned ID must match the local body ID. |
 
 Demeter documents short shared caches: address and latest-epoch responses can
@@ -360,6 +375,13 @@ P2 must persist that ID before submission and reconcile it with
 replacement.
 
 ## Opt-in live smoke test
+
+Phase 6B funding distribution has been confirmed by the developer. Phase 6C
+then exposed a Demeter evaluator incompatibility during the live smoke path;
+the current Phase 6C.1 transport hotfix is covered offline, while a fresh
+read-only evaluator check remains the next live verification. The existing
+failed smoke manifest is evidence to reconcile, not permission to create a
+replacement registration.
 
 After all three readiness entries report `ready: true`:
 

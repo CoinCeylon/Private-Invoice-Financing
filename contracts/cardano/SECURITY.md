@@ -163,6 +163,28 @@ refuse a mismatch during reconciliation. These controls are covered by mocked
 transport tests; live Demeter evaluation, submission and indexing remain
 unverified.
 
+## Phase 6C.1 evaluator compatibility controls
+
+Demeter evaluation uses the documented `POST /utils/txs/evaluate` transport:
+the request body is raw, even-length hexadecimal transaction CBOR with
+`Content-Type: application/cbor`. The legacy Blockfrost adapter retains its
+JSON `/utils/txs/evaluate/utxos` path, including an empty additional-UTxO set.
+Demeter evaluation is one POST with no automatic retry and is weighted as ten
+requests in the provider pacing queue. The adapter accepts only non-negative
+safe-integer `spend:<index>` and `mint:<index>` budgets and rejects unknown
+pointer shapes or malformed responses.
+
+Evaluation errors expose only provider, method, endpoint, HTTP status, attempt
+count, bounded `Retry-After` and sanitized provider detail. API keys, project
+IDs and transaction CBOR are never included in messages, manifests or routine
+output. Script failures map to `script-rejected`; unknown inputs map to
+`not-found`; authentication, rate-limit, malformed and other transport
+failures map to `provider-unavailable`.
+
+`provider:evaluate` builds and evaluates a synthetic registration from current
+Preprod data without signing, submitting, funding or writing a manifest. It is
+the required live compatibility diagnostic before any smoke continuation.
+
 P4 continues to compute and interpret the opaque commitment, including fresh
 salt on amendments, and verifies proofs on Midnight. P2 should match a verified
 proof to the confirmed registry commitment.

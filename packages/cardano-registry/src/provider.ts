@@ -99,6 +99,7 @@ type TransportConfig = {
   base: string;
   authHeader: "project_id" | "dmtr-api-key";
   credential: string;
+  provider: "blockfrost" | "demeter";
   paceMs: number;
   verifyPreprod: boolean;
 };
@@ -130,12 +131,19 @@ function requireCredential(value: string, provider: string): string {
   return value;
 }
 
+function diagnostic(value: string, secret?: string): string {
+  const credential = secret ? value.split(secret).join("[redacted-credential]") : value;
+  return credential.replace(/\b[0-9a-f]{2,}\b/gi, "[redacted-hex]")
+    .replace(/(?:project_id|dmtr-api-key|authorization)\s*[:=]\s*[^\s,;]+/gi, "[redacted-header]")
+    .replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
 /**
  * Blockfrost transport for Mesh. Mesh 1.9.1's address-query adapter converts
  * every error to an empty array, which is unsafe for registration pre-checks.
  */
 function compatibleProvider(config: TransportConfig, options: ProviderOptions = {}): RegistryProvider {
-  const { base, authHeader, credential } = config;
+  const { base, authHeader, credential, provider } = config;
   const sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
   let nextRequestAt = 0;
   let pacing = Promise.resolve();
@@ -176,6 +184,9 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
     if (!skipNetworkCheck) await ensurePreprod(Math.max(1, overallDeadline - Date.now()));
     const read = body === undefined;
     const deadline = overallDeadline;
+    let status: number | undefined;
+    let responseDetail = "";
+    let retryAfter = "";
     for (let attempt = 0; attempt < (read ? 3 : 1); attempt++) {
       try {
         const remaining = deadline - Date.now();
@@ -198,6 +209,9 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
             throw new RegistryError("provider-unavailable", "The Cardano Preprod provider returned malformed JSON.");
           }
         }
+        status = response.status;
+        retryAfter = response.headers.get("retry-after") ?? "";
+        responseDetail = diagnostic(await response.text().catch(() => ""), credential);
         const transient = response.status === 408 || response.status === 429 || response.status >= 500;
         if (!transient || attempt === 2) break;
         const retry = response.headers.get("retry-after");
@@ -215,7 +229,105 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
         await sleep(Math.min(100 * 2 ** attempt, remaining));
       }
     }
-    throw new RegistryError("provider-unavailable", "The Cardano Preprod provider request failed.");
+    const method = read ? "GET" : "POST";
+    const category = status === undefined ? "network" : status === 401 || status === 403 ? "authentication" :
+      status === 408 || status === 429 ? "rate-limit" : status >= 500 ? "server" : "http";
+    const suffix = [status === undefined ? "network" : `HTTP ${status}`, `category=${category}`, `attempts=${read ? 3 : 1}`,
+      retryAfter ? `retry-after=${diagnostic(retryAfter, credential)}` : "",
+      responseDetail ? `detail=${responseDetail}` : ""].filter(Boolean).join(" ");
+    throw new RegistryError("provider-unavailable", `${provider} ${method} ${path} failed (${suffix}).`, responseDetail || undefined);
+  }
+
+  function mapEvaluation(value: unknown): Omit<Action, "data">[] {
+    const data = object(value, "The provider returned a malformed evaluation response.") as {
+      result?: { EvaluationResult?: Record<string, { memory: number; steps: number }>; EvaluationFailure?: Record<string, unknown> };
+      EvaluationResult?: Record<string, { memory: number; steps: number }>;
+      EvaluationFailure?: Record<string, unknown>;
+    };
+    const resultValue = data.result ?? data;
+    if (!resultValue || typeof resultValue !== "object" || Array.isArray(resultValue)) {
+      throw new RegistryError("provider-unavailable", "The provider returned a malformed evaluation response.");
+    }
+    const result = resultValue as {
+      EvaluationResult?: Record<string, { memory: number; steps: number }>;
+      EvaluationFailure?: unknown;
+    };
+    const failure = result.EvaluationFailure;
+    if (failure && typeof failure === "object" && !Array.isArray(failure) && "ScriptFailures" in failure) {
+      throw new RegistryError("script-rejected", "The registry validator rejected this transaction.");
+    }
+    if (failure && typeof failure === "object" && !Array.isArray(failure) && "UnknownInputs" in failure) {
+      throw new RegistryError("not-found", "The provider could not resolve an evaluation input.");
+    }
+    if (!result.EvaluationResult || typeof result.EvaluationResult !== "object") {
+      throw new RegistryError("provider-unavailable", "The provider did not return usable evaluation results.");
+    }
+    return Object.entries(result.EvaluationResult).map(([pointer, budget]) => {
+      const match = /^(spend|mint):(\d+)$/.exec(pointer);
+      if (!match || !budget || typeof budget !== "object" ||
+          !Number.isSafeInteger((budget as { memory?: unknown }).memory) ||
+          (budget as { memory: number }).memory < 0 ||
+          !Number.isSafeInteger((budget as { steps?: unknown }).steps) ||
+          (budget as { steps: number }).steps < 0) {
+        throw new RegistryError("provider-unavailable", "Unexpected evaluator response.");
+      }
+      return { tag: match[1] === "spend" ? "SPEND" : "MINT", index: Number(match[2]),
+        budget: { mem: (budget as { memory: number }).memory, steps: (budget as { steps: number }).steps } };
+    });
+  }
+
+  async function demeterEvaluation(cbor: string): Promise<Omit<Action, "data">[]> {
+    if (!/^(?:[0-9a-f]{2})+$/.test(cbor)) {
+      throw new RegistryError("provider-unavailable", "Demeter evaluation requires even-length hexadecimal CBOR.");
+    }
+    await ensurePreprod(20_000);
+    await pace(10, 20_000);
+    let response: Response;
+    try {
+      response = await fetch(base + "utils/txs/evaluate", {
+        method: "POST", headers: { [authHeader]: credential, "Content-Type": "application/cbor" },
+        body: cbor, signal: AbortSignal.timeout(20_000), redirect: "error",
+      });
+    } catch {
+      throw new RegistryError("provider-unavailable", "Demeter POST /utils/txs/evaluate failed (network).");
+    }
+    const text = await response.text().catch(() => "");
+    let parsed: unknown;
+    try { parsed = text ? JSON.parse(text) : undefined; } catch { parsed = undefined; }
+    if (parsed && !response.ok) {
+      try { return mapEvaluation(parsed); } catch (error) {
+        if (error instanceof RegistryError && ["script-rejected", "not-found"].includes(error.code)) throw error;
+      }
+    }
+    if (!response.ok) {
+      const detail = diagnostic(text, credential);
+      if (/scriptfailures|validationtagmismatch|script\s+(?:failure|error|rejected)/i.test(text)) {
+        throw new RegistryError("script-rejected", "The registry validator rejected this transaction.", detail || undefined);
+      }
+      if (/unknowninputs|badinputs|unavailable\s+input/i.test(text)) {
+        throw new RegistryError("not-found", "The provider could not resolve an evaluation input.", detail || undefined);
+      }
+      const retryAfter = response.headers.get("retry-after");
+      const category = response.status === 401 || response.status === 403 ? "authentication" :
+        response.status === 408 || response.status === 429 ? "rate-limit" : response.status >= 500 ? "server" : "http";
+      const suffix = [`HTTP ${response.status}`, `category=${category}`, "attempts=1",
+        retryAfter ? `retry-after=${diagnostic(retryAfter, credential)}` : ""]
+        .filter(Boolean).join(" ");
+      throw new RegistryError("provider-unavailable", `Demeter POST /utils/txs/evaluate failed (${suffix}).`, detail || undefined);
+    }
+    if (!parsed) {
+      throw new RegistryError("provider-unavailable",
+        `Demeter POST /utils/txs/evaluate failed (HTTP ${response.status} category=malformed attempts=1).`,
+        diagnostic(text, credential) || undefined);
+    }
+    try {
+      return mapEvaluation(parsed);
+    } catch (error) {
+      if (error instanceof RegistryError && error.code !== "provider-unavailable") throw error;
+      throw new RegistryError("provider-unavailable",
+        `Demeter POST /utils/txs/evaluate failed (HTTP ${response.status} category=malformed attempts=1).`,
+        diagnostic(text, credential) || undefined);
+    }
   }
 
   function object(value: unknown, message: string): Record<string, unknown> {
@@ -439,33 +551,8 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
       };
     },
     async evaluate(cbor) {
-      const data = await request("utils/txs/evaluate/utxos", { cbor, additionalUtxoSet: [] }, false, 20_000, 10) as {
-        result?: {
-          EvaluationResult?: Record<string, { memory: number; steps: number }>;
-          EvaluationFailure?: Record<string, unknown>;
-        };
-        EvaluationResult?: Record<string, { memory: number; steps: number }>;
-        EvaluationFailure?: Record<string, unknown>;
-      };
-      const result = data.result ?? data;
-      if (result.EvaluationFailure && "ScriptFailures" in result.EvaluationFailure) {
-        throw new RegistryError("script-rejected", "The registry validator rejected this transaction.");
-      }
-      if (result.EvaluationFailure && "UnknownInputs" in result.EvaluationFailure) {
-        throw new RegistryError("not-found", "A transaction input is no longer available.");
-      }
-      if (!result.EvaluationResult) {
-        throw new RegistryError("provider-unavailable", "The provider did not return usable evaluation results.");
-      }
-      return Object.entries(result.EvaluationResult).map(([pointer, budget]) => {
-        const match = /^(spend|mint):(\d+)$/.exec(pointer);
-        if (!match || !Number.isFinite(budget.memory) || budget.memory < 0 ||
-            !Number.isFinite(budget.steps) || budget.steps < 0) {
-          throw new RegistryError("provider-unavailable", "Unexpected evaluator response.");
-        }
-        return { tag: match[1] === "spend" ? "SPEND" : "MINT", index: Number(match[2]),
-          budget: { mem: budget.memory, steps: budget.steps } };
-      });
+      if (provider === "demeter") return demeterEvaluation(cbor);
+      return mapEvaluation(await request("utils/txs/evaluate/utxos", { cbor, additionalUtxoSet: [] }, false, 20_000, 10));
     },
   };
 }
@@ -475,6 +562,7 @@ export function blockfrostProvider(projectId: string, options: ProviderOptions =
     base: "https://cardano-preprod.blockfrost.io/api/v0/",
     authHeader: "project_id",
     credential: requireCredential(projectId, "Blockfrost"),
+    provider: "blockfrost",
     paceMs: 0,
     verifyPreprod: false,
   }, options);
@@ -485,6 +573,7 @@ export function demeterProvider(apiKey: string, options: ProviderOptions = {}): 
     base: DEMETER_PREPROD_URL,
     authHeader: "project_id",
     credential: requireCredential(apiKey, "Demeter"),
+    provider: "demeter",
     paceMs: 200,
     verifyPreprod: true,
   }, options);
@@ -501,6 +590,7 @@ export function providerFromEnvironment(
       base: demeterBaseUrl(environment.DEMETER_BASE_URL),
       authHeader: "project_id",
       credential: requireCredential(environment.DEMETER_API_KEY ?? "", "Demeter"),
+      provider: "demeter",
       paceMs: 200,
       verifyPreprod: true,
     }, options);

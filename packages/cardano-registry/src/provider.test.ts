@@ -44,6 +44,22 @@ test("Blockfrost adapter distinguishes script failure, missing input and provide
   } finally { restore(); }
 });
 
+test("Blockfrost keeps its JSON evaluator endpoint and ignores unsupported additional UTxOs", async () => {
+  const restore = withFetch(async (url, options) => {
+    assert.equal(String(url), "https://cardano-preprod.blockfrost.io/api/v0/utils/txs/evaluate/utxos");
+    assert.equal(options?.method, "POST");
+    assert.equal((options?.headers as Record<string, string>)["Content-Type"], "application/json");
+    assert.deepEqual(JSON.parse(String(options?.body)), { cbor: "820001", additionalUtxoSet: [] });
+    return Response.json({ EvaluationResult: { "spend:0": { memory: 1, steps: 2 } } });
+  });
+  try {
+    assert.deepEqual(await blockfrostProvider("preprodFixture").evaluate("820001", [{
+      input: { txHash: "ab".repeat(32), outputIndex: 0 },
+      output: { address: "addr_test1fixture", amount: [{ unit: "lovelace", quantity: "1" }] },
+    }]), [{ tag: "SPEND", index: 0, budget: { mem: 1, steps: 2 } }]);
+  } finally { restore(); }
+});
+
 test("Blockfrost read requests retry transient failures without leaking credentials", async () => {
   let calls = 0;
   const delays: number[] = [];
@@ -326,17 +342,21 @@ test("Demeter handles empty authentication and rate-limit responses without leak
   }
 });
 
-test("Demeter maps direct evaluation results and paces its weighted evaluator", async () => {
+test("Demeter evaluates raw CBOR at the documented endpoint and paces its weighted evaluator", async () => {
   const delays: number[] = [];
   const paths: string[] = [];
   const restore = withFetch(async (url, options) => {
     const path = new URL(String(url)).pathname;
     paths.push(path);
     if (path.endsWith("/genesis")) return Response.json({ network_magic: 1 });
-    if (path.endsWith("/utils/txs/evaluate/utxos")) {
+    if (path.endsWith("/utils/txs/evaluate")) {
       assert.equal(options?.method, "POST");
-      assert.deepEqual(JSON.parse(String(options?.body)), { cbor: "820001", additionalUtxoSet: [] });
-      return Response.json({ EvaluationResult: { "spend:0": { memory: 123, steps: 456 } } });
+      assert.equal((options?.headers as Record<string, string>)["Content-Type"], "application/cbor");
+      assert.equal((options?.headers as Record<string, string>).project_id, "opaque-key");
+      assert.equal(String(options?.body), "820001");
+      return Response.json({ EvaluationResult: {
+        "spend:0": { memory: 123, steps: 456 }, "mint:1": { memory: 7, steps: 8 },
+      } });
     }
     return Response.json({ hash: "ab".repeat(32), height: 1, slot: 2 });
   });
@@ -344,11 +364,58 @@ test("Demeter maps direct evaluation results and paces its weighted evaluator", 
     const provider = demeterProvider("opaque-key", { sleep: async delay => { delays.push(delay); } });
     assert.deepEqual(await provider.evaluate("820001", []), [
       { tag: "SPEND", index: 0, budget: { mem: 123, steps: 456 } },
+      { tag: "MINT", index: 1, budget: { mem: 7, steps: 8 } },
     ]);
     await provider.fetchLatestBlock!();
-    assert.deepEqual(paths, ["/api/v0/genesis", "/api/v0/utils/txs/evaluate/utxos", "/api/v0/blocks/latest"]);
+    assert.deepEqual(paths, ["/api/v0/genesis", "/api/v0/utils/txs/evaluate", "/api/v0/blocks/latest"]);
     assert.ok(delays.some(delay => delay >= 2_000), `expected weighted pacing, received ${delays.join(",")}`);
   } finally { restore(); }
+});
+
+test("Demeter evaluation classifies failures, malformed responses and HTTP diagnostics safely", async () => {
+  const cases = [
+    { body: { EvaluationFailure: { ScriptFailures: {} } }, status: 200, code: "script-rejected" },
+    { body: { EvaluationFailure: { UnknownInputs: [] } }, status: 200, code: "not-found" },
+    { body: { message: "ValidationTagMismatch script failure" }, status: 400, code: "script-rejected" },
+    { body: { message: "BadInputsUTxO" }, status: 400, code: "not-found" },
+    { body: { message: "unauthorized secret-eval-key 820001" }, status: 401, code: "provider-unavailable" },
+    { body: { message: "missing" }, status: 404, code: "provider-unavailable" },
+    { body: { message: "limited" }, status: 429, code: "provider-unavailable" },
+    { body: { message: "down" }, status: 500, code: "provider-unavailable" },
+  ] as const;
+  for (const item of cases) {
+    const restore = withFetch(async (url, options) => {
+      if (String(url).endsWith("/genesis")) return Response.json({ network_magic: 1 });
+      assert.equal(String(options?.body), "820001");
+      return Response.json(item.body, { status: item.status, headers: { "retry-after": "3" } });
+    });
+    try {
+      await assert.rejects(demeterProvider("secret-eval-key", { sleep: async () => undefined }).evaluate("820001", []), error => {
+        assert.ok(error instanceof RegistryError);
+        assert.equal(error.code, item.code);
+        assert.doesNotMatch(error.message, /secret-eval-key|820001/);
+        assert.doesNotMatch(error.detail ?? "", /secret-eval-key|820001/);
+        if (item.code === "provider-unavailable") {
+          assert.match(error.message, /Demeter POST \/utils\/txs\/evaluate failed/);
+          assert.match(error.message, /category=|attempts=1/);
+        }
+        return true;
+      });
+    } finally { restore(); }
+  }
+
+  const malformedRestore = withFetch(async (url) => {
+    if (String(url).endsWith("/genesis")) return Response.json({ network_magic: 1 });
+    return new Response("not-json", { status: 200 });
+  });
+  try {
+    await assert.rejects(demeterProvider("opaque-key", { sleep: async () => undefined }).evaluate("820001", []), { code: "provider-unavailable" });
+  } finally { malformedRestore(); }
+
+  const invalidRestore = withFetch(async () => Response.json({ EvaluationResult: {} }));
+  try {
+    await assert.rejects(demeterProvider("opaque-key", { sleep: async () => undefined }).evaluate("not-cbor", []), { code: "provider-unavailable" });
+  } finally { invalidRestore(); }
 });
 
 test("Demeter submits raw CBOR once and maps an empty access rejection", async () => {
