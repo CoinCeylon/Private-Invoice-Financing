@@ -15,7 +15,7 @@ witnesses and multi-transaction ordering require Preprod verification.
 | P3-01 | High | Mint authenticates consent from the buyer key in the datum. Organization identity and invoice-key uniqueness are external. | Source review and `validator_represents_buyer_and_api_uniqueness_trust` | Separate authenticated records for one key can each be pledged. | §§2, 3, 10 | Adopt the P2 registration controls below. A stronger on-chain uniqueness rule requires a team design decision. | P2 | Requires P2 implementation |
 | P3-02 | High | Mint and spend preserve exact registry-token policy, asset, placement and quantity. | Handler tests for mint quantity, extra assets, burns, successor identity, hashed datums, excess input tokens and double satisfaction | A failure would allow an unauthenticated or incorrectly continued record. | §3 | Preserve the token and inline datum in Mesh. Verify competing spends and context encoding on Preprod. | P3 | Verified not vulnerable |
 | P3-03 | High | Lifecycle, field immutability and recorded lender signatures hold at the handler boundary. | `audit_exact_spending_state_matrix`, signer omission tests, and financed-output mutation tests | A failure would allow a repeated pledge or financing-recipient reassignment. | §§3, 8 | Use ledger-required signers. Preserve the on-chain eligibility check in the Mesh pledge path. | P3 | Verified not vulnerable |
-| P3-04 | Medium | Externally batched actions can collide on the frozen event key. | `audit_distinct_invoices_can_each_continue_in_one_transaction` and the event example below | Deduplication by transaction and kind can lose a valid event. | §3 | Escalate ambiguous batches. Agree a replay identity and indexing contract. | P2 / P3 | Requires team decision |
+| P3-04 | Medium | Externally batched actions can collide on the frozen event key. | `audit_distinct_invoices_can_each_continue_in_one_transaction` and Phase 5 history tests | Deduplication by transaction and kind can lose a valid event. | §3 | Phase 5 rejects a colliding scan. Agree a successor-output replay identity before supporting it. | P2 / P3 | Safely rejected; interface change pending |
 | P3-05 | Informational | Terminal outputs retain tokens and ADA indefinitely. | Closed and Cancelled are rejected as sources for every spend. | The output's full ADA balance, including minimum ADA, remains locked. | §3 | Budget the required minimum ADA and keep terminal records indexed. | P3 | Accepted design limitation |
 | P3-06 | Medium | Settlement and commitment proof interpretation belong to external systems. | Close checks the recorded lender and datum transition. Commitment validation checks byte length and continuity. | A close signature or commitment alone cannot establish bank settlement or a verified proof. | §§1–4 | P2 validates settlement. P4 supplies the commitment and proof verification. | P2 / P4 | Accepted design limitation |
 | P3-07 | Medium | Direct handler evaluation exercises synthetic transaction contexts. | The local suite uses transaction fixtures without full ledger validation. | Serialization, witness collection, contention and production-sized transaction limits remain unverified. | §§3, 8 | Exercise signed transactions, sequential and concurrent pledges, and representative context sizes on Preprod. | P3 | Requires Preprod verification |
@@ -72,6 +72,31 @@ Once the ledger consumes that input, the other transaction cannot consume it.
 Concurrent registrations create separate outputs and are governed by P2's
 durable reservation. Local handler tests verify the sequential state rule and
 per-input successor checks. Funded contention tests belong to Preprod.
+
+## Phase 5 read-side controls
+
+Current-state queries reuse the transaction builder's policy, token, address,
+inline-datum and invoice-key authentication. A genuine absence is `null`, while
+provider failure, malformed authenticated state and multiple live records stay
+distinct fail-closed outcomes. No current UTxO response is cached.
+
+Historical scans are anchored to the latest observed block height and retrieve
+every ascending address-history page. Transaction detail requests are bounded
+to four workers. Each event requires a phase-2-valid transaction, matching
+reviewed script redeemer, authenticated predecessor and successor, exact datum
+transition and registration mint evidence where applicable. Transaction CBOR
+must hash to the discovered transaction identifier. Collateral, reference
+inputs, unrelated transfers and phase-2-invalid transactions do not produce
+events. Live output references, rather than invoice keys, establish lineage;
+missing and double-spent predecessors abort the scan.
+
+The public cursor is only an exclusive absolute slot. It cannot distinguish
+transactions within the same slot, so P2 must persist a checkpoint only after
+processing the complete returned slot group. Reads are stateless observations,
+not exactly-once delivery or finality. P2 must replay a rollback window and
+reconcile records if canonical Blockfrost results change. No confirmation depth
+is present in the frozen interface; `awaitConfirmation` reports observed block
+inclusion and slot only.
 
 P4 continues to compute and interpret the opaque commitment, including fresh
 salt on amendments, and verifies proofs on Midnight. P2 should match a verified

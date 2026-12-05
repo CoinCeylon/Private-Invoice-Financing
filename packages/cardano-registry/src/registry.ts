@@ -6,22 +6,11 @@ import type { RegistryScript } from "./blueprint.js";
 import { decodeDatum, encodeDatum, encodeRegister, encodeSpend, hex } from "./encoding.js";
 import type { RegistryDatum, SpendAction } from "./encoding.js";
 import type { BuildParameters, RegistryProvider } from "./provider.js";
+import { uniqueRecord, toRegistryEntry, utxoRef as ref, validValue, valueFingerprint } from "./queries.js";
+import { listRegistryEvents } from "./events.js";
+import { awaitTransactionConfirmation } from "./confirmations.js";
 
-const ref = (utxo: UTxO) => `${utxo.input.txHash}#${utxo.input.outputIndex}`;
 const ada = (utxo: UTxO) => BigInt(utxo.output.amount.find(asset => asset.unit === "lovelace")?.quantity ?? "0");
-
-function validValue(utxo: UTxO): boolean {
-  const units = new Set<string>();
-  return /^[0-9a-f]{64}$/.test(utxo.input.txHash) &&
-    Number.isSafeInteger(utxo.input.outputIndex) && utxo.input.outputIndex >= 0 &&
-    Array.isArray(utxo.output.amount) &&
-    utxo.output.amount.every(({ unit, quantity }) => {
-      if (units.has(unit)) return false;
-      units.add(unit);
-      return (unit === "lovelace" || /^[0-9a-f]{56}(?:[0-9a-f]{2}){0,32}$/.test(unit)) &&
-        /^[1-9][0-9]*$/.test(quantity);
-    }) && units.has("lovelace");
-}
 
 function validateParameters({ protocol, costModels }: BuildParameters) {
   if (![protocol.minFeeA, protocol.minFeeB, protocol.coinsPerUtxoSize, protocol.maxTxSize,
@@ -52,36 +41,7 @@ export function createRegistry(script: RegistryScript, provider: RegistryProvide
   async function lookup(invoiceKey: string) {
     const unit = script.policyId + invoiceKey;
     const outputs = await fromProvider(() => provider.fetchAddressUTxOs(script.address, unit));
-    const records = new Map<string, { utxo: UTxO; datum: RegistryDatum }>();
-    for (const utxo of outputs) {
-      const asset = utxo.output.amount.find(asset => asset.unit === unit);
-      if (!asset) continue;
-      if (utxo.output.address !== script.address || !validValue(utxo) ||
-          asset.quantity !== "1" || !utxo.output.plutusData ||
-          utxo.output.amount.filter(asset => asset.unit.startsWith(script.policyId)).length !== 1) {
-        throw new RegistryError("submit-failed", "Registry token output failed authentication.");
-      }
-      const datum = decodeDatum(utxo.output.plutusData);
-      if (datum.invoiceKey !== invoiceKey) {
-        throw new RegistryError("submit-failed", "Registry token and datum invoice key differ.");
-      }
-      const previous = records.get(ref(utxo));
-      if (previous && valueFingerprint(previous.utxo) !== valueFingerprint(utxo)) {
-        throw new RegistryError("submit-failed", "The provider reported conflicting versions of a registry output.");
-      }
-      records.set(ref(utxo), { utxo, datum });
-    }
-    if (records.size > 1) {
-      throw new RegistryError("submit-failed", "Multiple authenticated registry outputs exist for the invoice key.");
-    }
-    return records.values().next().value;
-  }
-
-  function valueFingerprint(utxo: UTxO): string {
-    return JSON.stringify([
-      utxo.output.address, utxo.output.plutusData, utxo.output.scriptHash,
-      utxo.output.amount.map(asset => asset.unit + ":" + asset.quantity).sort(),
-    ]);
+    return uniqueRecord(script, outputs, invoiceKey);
   }
 
   async function build(
@@ -248,8 +208,11 @@ export function createRegistry(script: RegistryScript, provider: RegistryProvide
     close: key => operation(() => spend(key, "close")),
     cancel: key => operation(() => spend(key, "cancel")),
     submit: async () => unavailable(),
-    awaitConfirmation: async () => unavailable(),
-    getEntry: async () => unavailable(),
-    listEvents: async () => unavailable(),
+    awaitConfirmation: (txId, timeoutMs) => awaitTransactionConfirmation(provider, txId, timeoutMs),
+    getEntry: invoiceKey => operation(async () => {
+      const record = await lookup(hex(invoiceKey, 32, "Invoice key"));
+      return record ? toRegistryEntry(record) : null;
+    }),
+    listEvents: afterSlot => listRegistryEvents(script, provider, afterSlot),
   };
 }

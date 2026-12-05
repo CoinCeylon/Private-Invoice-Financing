@@ -1,11 +1,12 @@
-# Cardano registry transaction construction
+# Cardano registry transactions and authenticated reads
 
 The package implements the frozen `CardanoRegistry` transaction methods on
 Cardano Preprod using the reviewed Aiken Plutus V3 script and Mesh 1.9.1.
-`createCardanoRegistry` is the public factory. `createDemoSigner`, `submit`,
-`awaitConfirmation`, `getEntry` and `listEvents` remain fail closed while the
-wallet, submission and historical indexing phases are pending. Constructing an
-unsigned transaction does not change the registry state.
+`createCardanoRegistry` is the public factory. All transaction builders and the
+frozen read-side methods (`awaitConfirmation`, `getEntry` and `listEvents`) are
+implemented. `createDemoSigner` and `submit` remain fail closed while wallet
+and live-submission work is pending. Constructing an unsigned transaction does
+not change the registry state.
 
 ## Configuration and script
 
@@ -35,9 +36,12 @@ No network request occurs during module import or factory construction.
 ## Internal modules
 
 `blueprint.ts` verifies script identity. `encoding.ts` serializes and decodes
-Plutus data. `provider.ts` implements the minimal Preprod Blockfrost query and
-evaluation boundary. `registry.ts` authenticates UTxOs and builds a fresh Mesh
-transaction for every call. The provider uses direct Blockfrost requests for
+Plutus data. `queries.ts` holds the shared current and historical UTxO
+authentication rules. `events.ts` reconstructs event history and lineages.
+`confirmations.ts` implements bounded inclusion polling. `provider.ts`
+implements the Preprod Blockfrost query and evaluation boundary. `registry.ts`
+composes these pieces and builds a fresh Mesh transaction for every call. The
+provider uses direct Blockfrost requests for
 address UTxOs because the installed Mesh provider converts address-query
 failures into empty arrays. Returning an empty array on a provider failure could
 incorrectly authorize registration.
@@ -66,6 +70,46 @@ return `not-found`. Multiple authenticated records, malformed records and
 conflicting provider copies fail closed with `submit-failed`. The selected
 output reference is checked against the transaction-output query before
 construction. Provider failures return `provider-unavailable`.
+
+`getEntry` applies the same authentication and returns the decoded datum plus
+the actual `<txId>#<outputIndex>` reference. A genuine absence returns `null`;
+provider failure never does. Separate registrations of one invoice key can
+create multiple live authenticated UTxOs because global key uniqueness is
+outside the validator. Current-state lookup rejects that ambiguity instead of
+choosing a record.
+
+## Confirmations and event history
+
+`awaitConfirmation` polls `/txs/{hash}` for at most the requested timeout (120
+seconds by default). A 404 means not indexed yet, and timeout returns
+`{ confirmed: false, slot: null }`. An included phase-2-valid transaction
+returns its absolute slot; an included phase-2-invalid transaction returns
+`script-rejected`. The frozen interface specifies no confirmation depth, so
+this is an inclusion observation, not an irreversible-finality guarantee.
+
+`listEvents(afterSlot)` anchors a complete address-history scan to the latest
+observed block height, follows every Blockfrost page, deduplicates history rows,
+and fetches transaction evidence with four-worker bounded concurrency. Read
+requests have a 20-second timeout and up to three attempts for network errors,
+rate limits and transient server errors. Backoff is bounded and honors
+`Retry-After`. Permanent authentication errors and malformed JSON are not
+retried.
+
+Only confirmed, phase-2-valid transactions become events. Reconstruction
+authenticates the policy token, full script address, inline input and successor
+datums, exact permitted transition, script purpose and redeemer, registration
+mint quantity, transaction CBOR hash, block position and block timestamp.
+Collateral and reference inputs are excluded. Unrelated address traffic and
+phase-2-invalid collateral transactions are ignored. Every spend must consume a
+previously reconstructed live output reference, keeping duplicate invoice
+registrations in independent lineages and detecting gaps or double spends.
+
+Events are ordered by block height, transaction index and successor output
+index, then filtered with the frozen exclusive slot cursor. A slot-only cursor
+cannot identify a position within one slot; P2 must checkpoint only after
+processing the complete returned slot group. Calls are stateless and can
+reflect a later canonical-chain rollback. P2 owns durable checkpoints, replay
+transactions, rollback recovery and database reconciliation.
 
 ## Transaction methods and signers
 
@@ -101,18 +145,21 @@ Invalid public values, malformed UTxOs and ambiguous authenticated records use
 `submit-failed`. Missing or spent records use `not-found`. Missing funding or
 collateral uses `insufficient-funds`. Provider, cost-model and blueprint failures
 use `provider-unavailable`. Recognized script evaluation failures use
-`script-rejected`. The frozen error union has no dedicated ambiguity code, so
-the error message retains the distinction. Live submission and historical
-queries remain `provider-unavailable` until their separate phases.
+`script-rejected`. The frozen error union has no dedicated ambiguity or history
+integrity code, so `submit-failed` messages retain those distinctions. Live
+wallet signing and submission remain unavailable.
 
 The offline suite uses real Mesh CBOR and the bundled Scalus Plutus evaluator
 for registration and every permitted transition. The Blockfrost adapter has
 mocked HTTP tests. Funded Preprod evaluation, wallet witness collection,
-confirmation, network contention and exact production fee behavior still need
-verification. External batches can create event identity collisions under the
-frozen `(txId, kind)` replay key. The builders issue one intended registry
-action per transaction. [P3 security handoff](../../contracts/cardano/SECURITY.md)
-records the P2 indexing decision.
+network contention and exact production fee behavior still need verification.
+Mocked Blockfrost tests are not live Preprod verification. External batches can
+create event identity collisions under the frozen `(txId, kind)` replay key.
+The builders issue one intended registry action per transaction. Historical
+reads fail the whole scan on a collision; P2 must reconcile it manually. A
+future public identity should use transaction ID plus successor output index.
+[P3 security handoff](../../contracts/cardano/SECURITY.md) records the P2
+indexing decision.
 
 ## P2 handoff
 
@@ -123,10 +170,27 @@ organization-to-key mapping, reserve invoice keys durably across processes,
 and reconcile pending, timed-out and confirmed submissions. The builder's
 existing-record lookup cannot enforce global uniqueness. P2 handles bank
 settlement and uses the confirmed registry lender for payment instructions.
-The next phase must collect all business signatures plus the funding witness,
-submit the exact unsigned body and wait for confirmation before treating a
-transition as authoritative. `signAndSubmit` in shared already defines the
-multi-party witness interface.
+P2 must process every returned event in a slot before advancing its checkpoint
+and replay a rollback window so canonical-chain changes can be reconciled. The
+next submission phase must collect all business signatures plus the funding
+witness and submit the exact unsigned body. `signAndSubmit` in shared already
+defines the multi-party witness interface.
+
+```ts
+const entry = await registry.getEntry(invoiceKey); // null only for genuine absence
+const events = await registry.listEvents(lastFullyProcessedSlot);
+for (const event of events) {
+  // Apply idempotently in ledger order. Advance the durable slot checkpoint
+  // only after every event sharing that slot commits successfully.
+}
+const inclusion = await registry.awaitConfirmation(submittedTxId);
+```
+
+Provider transport, authentication, rate-limit exhaustion and malformed API
+responses map to `provider-unavailable`. Authenticated but ambiguous or
+internally inconsistent chain evidence maps to `submit-failed`. A missing
+current entry returns `null`; a transaction absent until its polling deadline
+returns an unconfirmed result.
 
 ## Local checks
 
@@ -136,3 +200,9 @@ pnpm --filter @invoice-veil/cardano-registry typecheck
 pnpm --filter @invoice-veil/cardano-registry build
 pnpm --filter @invoice-veil/cardano-registry test
 ```
+
+These checks are offline and use mocked HTTP plus actual Mesh serialization and
+local Plutus evaluation. An optional live read-only Preprod check requires an
+already approved Preprod Blockfrost project ID and known public transaction or
+invoice identifiers. This phase performed no funded-wallet operation, signing,
+submission or live-network acceptance test.

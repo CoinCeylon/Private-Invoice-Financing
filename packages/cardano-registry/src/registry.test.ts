@@ -202,3 +202,51 @@ test("isolates simultaneous builders and deduplicates coincident role signers", 
   const overlapping = await createRegistry(script, provider(sameRole)).amend(invoiceKey, "33".repeat(32));
   assert.deepEqual(overlapping.requiredSigners, [buyer]);
 });
+
+test("getEntry maps every supported authenticated state and returns null when absent", async () => {
+  for (const state of states) {
+    const source = record(state);
+    const entry = await createRegistry(script, provider(source)).getEntry(invoiceKey);
+    assert.deepEqual(entry, { ...decodeDatum(source.output.plutusData!), utxoRef: `${source.input.txHash}#0` });
+  }
+  assert.equal(await createRegistry(script, provider()).getEntry(invoiceKey), null);
+});
+
+test("getEntry fails closed for malformed, ambiguous and unavailable current state", async () => {
+  const valid = record();
+  const wrongAddress = { ...valid, output: { ...valid.output, address: buyerAddress } };
+  await assert.rejects(createRegistry(script, provider(wrongAddress)).getEntry(invoiceKey), { code: "submit-failed" });
+  const wrongQuantity = { ...valid, output: { ...valid.output, amount: valid.output.amount.map(asset =>
+    asset.unit === script.policyId + invoiceKey ? { ...asset, quantity: "2" } : asset) } };
+  await assert.rejects(createRegistry(script, provider(wrongQuantity)).getEntry(invoiceKey), { code: "submit-failed" });
+  const malformed = { ...valid, output: { ...valid.output, plutusData: "00" } };
+  await assert.rejects(createRegistry(script, provider(malformed)).getEntry(invoiceKey), { code: "submit-failed" });
+  const duplicate = { ...valid, input: { txHash: "13".repeat(32), outputIndex: 1 } };
+  const ambiguous = { ...provider(), fetchAddressUTxOs: async (address: string) =>
+    address === script.address ? [valid, duplicate] : funds.filter(f => f.output.address === address) };
+  await assert.rejects(createRegistry(script, ambiguous).getEntry(invoiceKey), { code: "submit-failed" });
+  const unavailableProvider = { ...provider(), fetchAddressUTxOs: async (): Promise<UTxO[]> => { throw new Error("offline"); } };
+  await assert.rejects(createRegistry(script, unavailableProvider).getEntry(invoiceKey), { code: "provider-unavailable" });
+});
+
+test("awaitConfirmation handles pending, included, rejected and provider-failed transactions", async () => {
+  const txId = "ab".repeat(32);
+  const confirmed = { txHash: txId, txIndex: 2, blockHeight: 100, blockTime: 1_700_000_000,
+    blockHash: "cd".repeat(32), slot: 200, validContract: true };
+  const included = { ...provider(), fetchTransaction: async () => confirmed };
+  assert.deepEqual(await createRegistry(script, included).awaitConfirmation(txId, 0), { confirmed: true, slot: 200 });
+
+  const pending = { ...provider(), fetchTransaction: async () => null };
+  assert.deepEqual(await createRegistry(script, pending).awaitConfirmation(txId, 0), { confirmed: false, slot: null });
+
+  let calls = 0;
+  const polling = { ...provider(), fetchTransaction: async () => ++calls === 1 ? null : confirmed,
+    wait: async () => undefined };
+  assert.deepEqual(await createRegistry(script, polling).awaitConfirmation(txId, 100), { confirmed: true, slot: 200 });
+  assert.equal(calls, 2);
+
+  const rejected = { ...provider(), fetchTransaction: async () => ({ ...confirmed, validContract: false }) };
+  await assert.rejects(createRegistry(script, rejected).awaitConfirmation(txId, 0), { code: "script-rejected" });
+  const failed = { ...provider(), fetchTransaction: async (): Promise<never> => { throw new Error("timeout"); } };
+  await assert.rejects(createRegistry(script, failed).awaitConfirmation(txId, 0), { code: "provider-unavailable" });
+});

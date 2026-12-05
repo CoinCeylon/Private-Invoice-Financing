@@ -3,7 +3,7 @@
 Where the project stands right now. `TASKS.md` is the plan; this file is the state.
 **Update it at the end of every work session** (what changed, what is next, what is blocked).
 
-Last updated: **1 Dec 2026**
+Last updated: **2 Dec 2026**
 
 ## Stage
 
@@ -20,31 +20,32 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 | Backend `apps/api` | P2 | Started. `/health`, `GET /invoices?role=` with per-role visibility, `POST /extract/invoice` proxy (supplier only, 10 MB limit). Tables: `organizations`, `invoices` only. Seed script for the four demo organizations. Status codes, labels, `Currency` and `Money` now come from `@invoice-veil/shared` (no local copies). No offers, documents, settlement or chain code yet. |
 | Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario (smoke-tested 28 Nov, no test runner in the package yet). Not used by the web app yet. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
-| Cardano `contracts/cardano` | P3 | Phase 4 Mesh transaction builders implemented locally for all six actions. Golden encoding and offline Plutus evaluation pass. The reviewed validator hash is unchanged. Live signing, submission, historical reads and Preprod acceptance remain pending. |
+| Cardano `contracts/cardano` | P3 | Phase 5 authenticated Blockfrost reads implemented: current state, bounded confirmation polling, anchored historical pagination, event reconstruction and lineage/collision checks. All six Phase 4 builders remain green and the reviewed validator hash is unchanged. Live signing, submission and Preprod acceptance remain pending. |
 | Midnight `contracts/midnight` | P4 | Not started (folder does not exist yet). Proof server runs in Compose. No spike recorded. |
 | Research | P5 | No interviews recorded yet. Two are due by 30 Nov. |
 
 ## Next up
 
 - Everyone: read your section of `docs/interfaces.md`, raise problems with P1 by 29 Nov.
-- P3: Wallet signing, live submission and confirmation, then historical event indexing and funded Preprod acceptance. Coordinate external batch identity and registration reconciliation with P2.
+- P3: Wallet signing, live submission and funded Preprod acceptance. Coordinate the future successor-output event identity, slot checkpointing and duplicate-registration reconciliation with P2.
 - P4: tool spike (first proof) and minimum-value circuit.
 - P2: remaining tables and routes behind `InvoiceVeilApi`, with `CHAIN_MODE=fake`; use shared `actionRules` when building `act`.
 - P5: change the mock's USD threshold to 100,000 minor units to match `MIN1K_USD_V1`.
 
 ## Risks and blockers
 
-- Cardano Mesh integration and the Preprod acceptance scenario remain. Midnight work has not started.
+- Cardano live wallet/submission integration and the Preprod acceptance scenario remain. Midnight work has not started.
 - Organizer GitHub access must be confirmed by 5 Dec, 11:59 PM.
 
 ## Branches
 
 - `main`: everything above.
-- `feature/p3-cardano-registry`: P3 Phase 4 transaction construction changes are unstaged for review.
+- `feature/p3-cardano-registry`: P3 Phase 5 read-side and prior transaction work are present for review.
 - `Invoice-List-Slice-Nadil` (local and remote): older slice of the invoice list work; check whether it is already in `main` before deleting.
 
 ## Log
 
+- **2 Dec**: P3 implemented authenticated current-state queries, bounded confirmation polling, anchored Blockfrost history pagination and all registry event reconstruction. Duplicate lineages remain separate, malformed history and frozen replay-key collisions fail closed, and 32 Cardano package tests pass offline. Live Preprod behavior remains unverified.
 - **2 Dec**: P3 added Mesh builders for register, amend, pledge, default, close and cancel, with offline Plutus evaluation, blueprint loading and authenticated UTxO resolution. Live chain capabilities remain pending.
 
 - **2 Dec**: P3 completed the Phase 3 validator review, expanded adversarial checks and recorded execution measurements and the P2 handoff. Preprod verification remains pending.

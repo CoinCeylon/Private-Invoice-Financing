@@ -8,15 +8,53 @@ export interface BuildParameters {
   costModels: number[][];
 }
 
+export interface AddressTransaction {
+  txHash: string;
+  txIndex: number;
+  blockHeight: number;
+  blockTime: number;
+}
+
+export interface ChainTransaction extends AddressTransaction {
+  blockHash: string;
+  slot: number;
+  validContract: boolean;
+}
+
+export interface HistoricalUTxO extends UTxO {
+  collateral: boolean;
+  reference: boolean;
+}
+
+export interface TransactionIO {
+  hash: string;
+  inputs: HistoricalUTxO[];
+  outputs: HistoricalUTxO[];
+}
+
+export interface TransactionRedeemer {
+  index: number;
+  purpose: "spend" | "mint" | "cert" | "reward" | "vote" | "propose";
+  scriptHash: string;
+  data: string;
+}
+
 export interface RegistryProvider {
   fetchAddressUTxOs(address: string, asset?: string): Promise<UTxO[]>;
   fetchUTxOs(txHash: string, outputIndex: number): Promise<UTxO[]>;
   parameters(): Promise<BuildParameters>;
   evaluate(cbor: string, inputs: UTxO[]): Promise<Omit<Action, "data">[]>;
+  fetchLatestBlock?(): Promise<{ hash: string; height: number; slot: number }>;
+  fetchAddressTransactions?(address: string, toBlock: number): Promise<AddressTransaction[]>;
+  fetchTransaction?(txHash: string): Promise<ChainTransaction | null>;
+  fetchTransactionIO?(txHash: string): Promise<TransactionIO | null>;
+  fetchTransactionRedeemers?(txHash: string): Promise<TransactionRedeemer[]>;
+  fetchTransactionCbor?(txHash: string): Promise<string | null>;
+  wait?(milliseconds: number): Promise<void>;
 }
 
 type BlockfrostOutput = {
-  tx_hash: string;
+  tx_hash?: string;
   output_index: number;
   address: string;
   amount: UTxO["output"]["amount"];
@@ -25,7 +63,15 @@ type BlockfrostOutput = {
   reference_script_hash: string | null;
 };
 
-function utxo(row: BlockfrostOutput): UTxO {
+function utxo(row: BlockfrostOutput & { tx_hash: string }): UTxO {
+  if (!row || !/^[0-9a-f]{64}$/.test(row.tx_hash) || !Number.isSafeInteger(row.output_index) ||
+      row.output_index < 0 || typeof row.address !== "string" || !Array.isArray(row.amount) ||
+      !row.amount.every(asset => asset && typeof asset.unit === "string" && typeof asset.quantity === "string") ||
+      !(row.inline_datum === null || typeof row.inline_datum === "string") ||
+      !(row.data_hash === null || typeof row.data_hash === "string") ||
+      !(row.reference_script_hash === null || typeof row.reference_script_hash === "string")) {
+    throw new RegistryError("provider-unavailable", "Invalid Blockfrost UTxO row.");
+  }
   return {
     input: { txHash: row.tx_hash, outputIndex: row.output_index },
     output: {
@@ -38,27 +84,71 @@ function utxo(row: BlockfrostOutput): UTxO {
   };
 }
 
+type BlockfrostInput = BlockfrostOutput & {
+  tx_hash: string;
+  collateral: boolean;
+  reference?: boolean;
+};
+
+type ProviderOptions = {
+  sleep?: (milliseconds: number) => Promise<void>;
+};
+
 /**
  * Blockfrost transport for Mesh. Mesh 1.9.1's address-query adapter converts
  * every error to an empty array, which is unsafe for registration pre-checks.
  */
-export function blockfrostProvider(projectId: string): RegistryProvider {
+export function blockfrostProvider(projectId: string, options: ProviderOptions = {}): RegistryProvider {
   const base = "https://cardano-preprod.blockfrost.io/api/v0/";
+  const sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
   async function request(path: string, body?: object, allowMissing = false): Promise<unknown> {
-    try {
-      const response = await fetch(base + path, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { project_id: projectId, "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(20_000),
-        redirect: "error",
-      });
-      if (allowMissing && response.status === 404) return null;
-      if (!response.ok) throw new Error("Blockfrost request rejected");
-      return await response.json();
-    } catch {
-      throw new RegistryError("provider-unavailable", "The Cardano Preprod provider request failed.");
+    const read = body === undefined;
+    for (let attempt = 0; attempt < (read ? 3 : 1); attempt++) {
+      try {
+        const response = await fetch(base + path, {
+          method: read ? "GET" : "POST",
+          headers: { project_id: projectId, "Content-Type": "application/json" },
+          body: read ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(20_000),
+          redirect: "error",
+        });
+        if (allowMissing && response.status === 404) return null;
+        if (response.ok) {
+          try {
+            return await response.json();
+          } catch {
+            throw new RegistryError("provider-unavailable", "The Cardano Preprod provider returned malformed JSON.");
+          }
+        }
+        const transient = response.status === 408 || response.status === 429 || response.status >= 500;
+        if (!transient || attempt === 2) break;
+        const retry = response.headers.get("retry-after");
+        const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : null;
+        const dateDelay = retry && seconds === null ? Date.parse(retry) - Date.now() : Number.NaN;
+        const delay = seconds !== null ? seconds * 1_000 : Number.isFinite(dateDelay) ? Math.max(0, dateDelay) : 100 * 2 ** attempt;
+        await sleep(Math.min(2_000, delay));
+      } catch (error) {
+        if (error instanceof RegistryError) throw error;
+        if (!read || attempt === 2) break;
+        await sleep(100 * 2 ** attempt);
+      }
     }
+    throw new RegistryError("provider-unavailable", "The Cardano Preprod provider request failed.");
+  }
+
+  function object(value: unknown, message: string): Record<string, unknown> {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new RegistryError("provider-unavailable", message);
+    }
+    return value as Record<string, unknown>;
+  }
+
+  function safeInteger(value: unknown): value is number {
+    return Number.isSafeInteger(value) && Number(value) >= 0;
+  }
+
+  function historical(row: BlockfrostOutput & { tx_hash: string }, collateral: boolean, reference: boolean): HistoricalUTxO {
+    return { ...utxo(row), collateral, reference };
   }
 
   return {
@@ -69,7 +159,7 @@ export function blockfrostProvider(projectId: string): RegistryProvider {
         const data = await request(`${path}?count=100&page=${page}`, undefined, page === 1);
         if (data === null) return [];
         if (!Array.isArray(data)) throw new RegistryError("provider-unavailable", "Invalid UTxO response.");
-        results.push(...data.map(utxo));
+        results.push(...data.map(row => utxo(row as BlockfrostOutput & { tx_hash: string })));
         if (data.length < 100) return results;
       }
     },
@@ -79,6 +169,125 @@ export function blockfrostProvider(projectId: string): RegistryProvider {
       if (!Array.isArray(data.outputs)) throw new RegistryError("provider-unavailable", "Invalid transaction outputs response.");
       return data.outputs.filter(row => row.output_index === outputIndex).map(row => utxo({ ...row, tx_hash: txHash }));
     },
+    async fetchLatestBlock() {
+      const data = object(await request("blocks/latest"), "Invalid latest block response.");
+      if (typeof data.hash !== "string" || !/^[0-9a-f]{64}$/.test(data.hash) ||
+          !safeInteger(data.height) || !safeInteger(data.slot)) {
+        throw new RegistryError("provider-unavailable", "Invalid latest block response.");
+      }
+      return { hash: data.hash, height: data.height, slot: data.slot };
+    },
+    async fetchAddressTransactions(address, toBlock) {
+      if (!safeInteger(toBlock)) throw new RegistryError("provider-unavailable", "Invalid history anchor.");
+      const records = new Map<string, AddressTransaction>();
+      let previous: AddressTransaction | undefined;
+      const path = `addresses/${encodeURIComponent(address)}/transactions`;
+      for (let page = 1; page <= 100_000; page++) {
+        const data = await request(`${path}?order=asc&count=100&page=${page}&to=${toBlock}`, undefined, page === 1);
+        if (data === null) return [];
+        if (!Array.isArray(data)) throw new RegistryError("provider-unavailable", "Invalid address history response.");
+        for (const value of data) {
+          const row = object(value, "Invalid address history row.");
+          if (typeof row.tx_hash !== "string" || !/^[0-9a-f]{64}$/.test(row.tx_hash) ||
+              !safeInteger(row.tx_index) || !safeInteger(row.block_height) || !safeInteger(row.block_time) ||
+              row.block_time > 8_640_000_000_000 ||
+              row.block_height > toBlock) {
+            throw new RegistryError("provider-unavailable", "Invalid address history row.");
+          }
+          const next = { txHash: row.tx_hash, txIndex: row.tx_index,
+            blockHeight: row.block_height, blockTime: row.block_time };
+          const existing = records.get(next.txHash);
+          if (existing) {
+            if (JSON.stringify(existing) !== JSON.stringify(next)) {
+              throw new RegistryError("provider-unavailable", "Conflicting transaction history rows.");
+            }
+            continue;
+          }
+          if (previous && (next.blockHeight < previous.blockHeight ||
+              (next.blockHeight === previous.blockHeight && next.txIndex < previous.txIndex))) {
+            throw new RegistryError("provider-unavailable", "Address history changed during pagination.");
+          }
+          records.set(next.txHash, next);
+          previous = next;
+        }
+        if (data.length < 100) return [...records.values()];
+      }
+      throw new RegistryError("provider-unavailable", "Address history exceeded the safe pagination limit.");
+    },
+    async fetchTransaction(txHash) {
+      const value = await request(`txs/${txHash}`, undefined, true);
+      if (value === null) return null;
+      const data = object(value, "Invalid transaction response.");
+      if (data.hash !== txHash || typeof data.block !== "string" || !/^[0-9a-f]{64}$/.test(data.block) ||
+          !safeInteger(data.block_height) || !safeInteger(data.block_time) || data.block_time > 8_640_000_000_000 || !safeInteger(data.slot) ||
+          !safeInteger(data.index) || typeof data.valid_contract !== "boolean") {
+        throw new RegistryError("provider-unavailable", "Invalid transaction response.");
+      }
+      return { txHash, txIndex: data.index, blockHeight: data.block_height,
+        blockTime: data.block_time, blockHash: data.block, slot: data.slot,
+        validContract: data.valid_contract };
+    },
+    async fetchTransactionIO(txHash) {
+      const value = await request(`txs/${txHash}/utxos`, undefined, true);
+      if (value === null) return null;
+      const data = object(value, "Invalid transaction UTxO response.");
+      if (data.hash !== txHash || !Array.isArray(data.inputs) || !Array.isArray(data.outputs)) {
+        throw new RegistryError("provider-unavailable", "Invalid transaction UTxO response.");
+      }
+      try {
+        return {
+          hash: txHash,
+          inputs: data.inputs.map(value => {
+            const row = value as BlockfrostInput;
+            if (typeof row.collateral !== "boolean") throw new Error("Invalid input flags");
+            return historical(row, row.collateral, row.reference === true);
+          }),
+          outputs: data.outputs.map(value => {
+            const row = value as BlockfrostOutput & { collateral?: boolean };
+            return historical({ ...row, tx_hash: txHash }, row.collateral === true, false);
+          }),
+        };
+      } catch {
+        throw new RegistryError("provider-unavailable", "Invalid transaction UTxO response.");
+      }
+    },
+    async fetchTransactionRedeemers(txHash) {
+      const value = await request(`txs/${txHash}/redeemers`, undefined, true);
+      if (value === null) return [];
+      if (!Array.isArray(value)) throw new RegistryError("provider-unavailable", "Invalid redeemer response.");
+      const results: TransactionRedeemer[] = [];
+      const decoded = new Map<string, string>();
+      for (const item of value) {
+        const row = object(item, "Invalid redeemer response.");
+        if (!safeInteger(row.tx_index) || !["spend", "mint", "cert", "reward", "vote", "propose"].includes(String(row.purpose)) ||
+            typeof row.script_hash !== "string" || !/^[0-9a-f]{56}$/.test(row.script_hash) ||
+            typeof row.redeemer_data_hash !== "string" || !/^[0-9a-f]{64}$/.test(row.redeemer_data_hash)) {
+          throw new RegistryError("provider-unavailable", "Invalid redeemer response.");
+        }
+        let data = decoded.get(row.redeemer_data_hash);
+        if (!data) {
+          const datum = object(await request(`scripts/datum/${row.redeemer_data_hash}/cbor`), "Invalid redeemer data response.");
+          if (typeof datum.cbor !== "string" || !/^(?:[0-9a-f]{2})+$/.test(datum.cbor)) {
+            throw new RegistryError("provider-unavailable", "Invalid redeemer data response.");
+          }
+          data = datum.cbor;
+          decoded.set(row.redeemer_data_hash, data);
+        }
+        results.push({ index: row.tx_index, purpose: row.purpose as TransactionRedeemer["purpose"],
+          scriptHash: row.script_hash, data });
+      }
+      return results;
+    },
+    async fetchTransactionCbor(txHash) {
+      const value = await request(`txs/${txHash}/cbor`, undefined, true);
+      if (value === null) return null;
+      const data = object(value, "Invalid transaction CBOR response.");
+      if (typeof data.cbor !== "string" || !/^(?:[0-9a-f]{2})+$/.test(data.cbor)) {
+        throw new RegistryError("provider-unavailable", "Invalid transaction CBOR response.");
+      }
+      return data.cbor;
+    },
+    wait: sleep,
     async parameters() {
       const data = await request("epochs/latest/parameters") as Record<string, unknown>;
       const models = data.cost_models_raw as Record<string, number[]> | undefined;
