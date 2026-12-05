@@ -271,6 +271,49 @@ export DEMETER_API_KEY=your_opaque_demeter_port_key
 pnpm --filter @invoice-veil/cardano-registry wallet:readiness
 ```
 
+When the buyer is funded but the supplier and lender are not, the distribution
+utility creates a sanitized plan using current protocol parameters. The
+default plan sends 90 ADA funding plus 10 ADA collateral to each recipient and
+10 ADA collateral back to the buyer; the remaining buyer balance is change.
+Planning never signs or submits:
+
+```bash
+pnpm --filter @invoice-veil/cardano-registry wallet:distribute
+```
+
+The plan uses only the buyer's ADA-only key-controlled UTxOs, preserves other
+assets and registry/script UTxOs, checks current minimum ADA, collateral and
+transaction-size bounds, and stores a credential-free manifest under
+`.cardano-wallets/runs`. If wallets are already ready it exits without making
+a transfer. A pending manifest must be resumed rather than duplicated.
+
+Execution is separately authorized and must be developer-controlled:
+
+```bash
+CARDANO_LIVE_TEST=true \
+pnpm --filter @invoice-veil/cardano-registry wallet:distribute -- --execute
+```
+
+The buyer is the only signer. The manifest is marked `submitting` before the
+single POST, and ambiguous outcomes are reconciled using the original
+transaction ID:
+
+```bash
+CARDANO_LIVE_TEST=true \
+pnpm --filter @invoice-veil/cardano-registry wallet:distribute -- \
+  --execute --resume .cardano-wallets/runs/distribution-<timestamp>.json
+```
+
+After confirmation the tool verifies all five expected outputs and reruns
+wallet readiness. It never retries an uncertain submission or switches
+providers. No distribution command was executed during this phase.
+
+The developer can independently rerun the read-only readiness report afterward:
+
+```bash
+pnpm --filter @invoice-veil/cardano-registry wallet:readiness
+```
+
 The setup command refuses to overwrite an existing credential file and prints
 only public key hashes and enterprise addresses. Alternatively configure the
 existing `CARDANO_BUYER_MNEMONIC`, `CARDANO_SUPPLIER_MNEMONIC` and

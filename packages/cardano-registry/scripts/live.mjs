@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { AppWallet, MeshTxBuilder, cst, getOutputMinLovelace, resolveTxHash } from "@meshsdk/core";
@@ -8,6 +8,7 @@ import { loadBlueprint } from "../dist/blueprint.js";
 import { encodeDatum } from "../dist/encoding.js";
 import { providerFromEnvironment } from "../dist/provider.js";
 import { createRegistry } from "../dist/registry.js";
+import { buildDistribution } from "../dist/distribution.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const WALLET_DIR = path.join(ROOT, ".cardano-wallets");
@@ -228,6 +229,139 @@ async function writeManifest(file, manifest) {
   await writeFile(file, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
 }
 
+function distributionManifest(plan, providerName, addresses) {
+  return {
+    kind: "distribution", network: "preprod", provider: providerName,
+    addresses, status: "planned", createdAt: new Date().toISOString(),
+    tx: { cbor: plan.cbor, txId: plan.txId, requiredSigners: plan.requiredSigners },
+    fee: plan.fee.toString(), buyerChange: plan.buyerChange.toString(),
+    selectedInputs: plan.selectedInputs,
+    outputs: plan.outputs.map(output => ({ ...output, lovelace: output.lovelace.toString() })),
+  };
+}
+
+function distributionPlanFromManifest(manifest) {
+  if (!manifest || manifest.kind !== "distribution" || manifest.network !== "preprod" ||
+      !manifest.tx || typeof manifest.tx.cbor !== "string" || typeof manifest.tx.txId !== "string" ||
+      !Array.isArray(manifest.tx.requiredSigners)) stop("The distribution manifest is malformed.");
+  return { cbor: manifest.tx.cbor, txId: manifest.tx.txId, requiredSigners: manifest.tx.requiredSigners };
+}
+
+function distributionArgs() {
+  const args = process.argv.slice(3);
+  let execute = false;
+  let resume;
+  for (let index = 0; index < args.length; index++) {
+    if (args[index] === "--execute") execute = true;
+    else if (args[index] === "--resume" && args[index + 1]) resume = args[++index];
+    else stop("Usage: wallet:distribute [-- --execute] [--resume <manifest>]");
+  }
+  return { execute, resume };
+}
+
+async function existingDistributionManifests() {
+  try {
+    const files = (await readdir(RUN_DIR)).filter(file => file.endsWith(".json"));
+    const manifests = [];
+    for (const file of files) {
+      try {
+        const manifest = JSON.parse(await readFile(path.join(RUN_DIR, file), "utf8"));
+        if (manifest?.kind === "distribution") manifests.push({ file: path.join(RUN_DIR, file), manifest });
+      } catch { /* Ignore unrelated or incomplete local manifests. */ }
+    }
+    return manifests;
+  } catch (error) {
+    if (error?.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+async function verifyDistribution(provider, signers, script, manifest) {
+  const io = await provider.fetchTransactionIO?.(manifest.tx.txId);
+  if (!io) stop("The confirmed distribution transaction has no indexed outputs yet.");
+  for (const expected of manifest.outputs) {
+    const found = io.outputs.find(output => output.output.address === expected.address &&
+      output.output.amount.length === 1 && output.output.amount[0].unit === "lovelace" &&
+      output.output.amount[0].quantity === expected.lovelace);
+    if (!found) stop(`Confirmed distribution is missing the ${expected.role} output.`);
+  }
+  const { wallets } = await readinessData(provider, signers, script);
+  if (Object.values(wallets).some(wallet => !wallet.ready)) stop("The confirmed distribution did not make every wallet ready.");
+  manifest.readiness = wallets;
+}
+
+async function distribute() {
+  const { execute, resume } = distributionArgs();
+  requirePreprod(execute);
+  const mnemonics = await loadMnemonics();
+  const signers = await signersFrom(mnemonics);
+  const { script, checksum } = await blueprintIdentity();
+  const provider = providerFromEnvironment(process.env);
+  const addresses = { buyer: signers.buyer.address, buyerKeyHash: signers.buyer.keyHash,
+    supplier: signers.supplier.address, lender: signers.lender.address };
+  const prior = resume ? [] : await existingDistributionManifests();
+  if (!resume && prior.some(item => JSON.stringify(item.manifest.addresses) === JSON.stringify(addresses) &&
+      ["planned", "submitting", "submitted", "confirmed"].includes(item.manifest.status))) {
+    stop("A previous distribution is pending; resume its manifest instead of creating another transfer.");
+  }
+  const ready = await readinessData(provider, signers, script);
+  if (!resume && Object.values(ready.wallets).every(wallet => wallet.ready)) {
+    console.log(JSON.stringify({ network: "preprod", provider: process.env.CARDANO_PROVIDER,
+      status: "already-ready", wallets: ready.wallets }, null, 2));
+    return;
+  }
+  let manifestFile;
+  let manifest;
+  if (resume) {
+    manifestFile = path.resolve(resume);
+    if (!manifestFile.startsWith(RUN_DIR + path.sep)) stop("Distribution manifests must remain inside .cardano-wallets/runs.");
+    manifest = JSON.parse(await readFile(manifestFile, "utf8"));
+    if (manifest.provider !== process.env.CARDANO_PROVIDER || JSON.stringify(manifest.addresses) !== JSON.stringify(addresses)) {
+      stop("The distribution manifest does not match the configured provider or wallet identities.");
+    }
+  } else {
+    const buyerUtxos = await provider.fetchAddressUTxOs(signers.buyer.address);
+    const plan = await buildDistribution(ready.parameters, addresses, buyerUtxos);
+    manifest = distributionManifest(plan, process.env.CARDANO_PROVIDER, addresses);
+    manifest.validatorHash = script.policyId;
+    manifest.blueprintSha256 = checksum;
+    await mkdir(RUN_DIR, { recursive: true, mode: 0o700 });
+    manifestFile = path.join(RUN_DIR, `distribution-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+    await writeManifest(manifestFile, manifest);
+  }
+  console.log(JSON.stringify({ manifest: manifestFile, network: "preprod", provider: manifest.provider,
+    status: manifest.status, txId: manifest.tx.txId, fee: manifest.fee, buyerChange: manifest.buyerChange,
+    selectedInputs: manifest.selectedInputs, outputs: manifest.outputs,
+    execution: execute ? "authorized" : "planning-only" }, null, 2));
+  if (!execute) return;
+  if (manifest.status === "planned") {
+    manifest.status = "submitting";
+    await writeManifest(manifestFile, manifest);
+    try {
+      const registry = createRegistry(script, provider);
+      const tx = distributionPlanFromManifest(manifest);
+      const witness = await signers.buyer.sign(tx);
+      await registry.submit(tx, [witness]);
+      manifest.status = "submitted";
+      await writeManifest(manifestFile, manifest);
+    } catch (error) {
+      manifest.error = { code: error?.code ?? "submit-failed", message: error?.message ?? "Distribution submission failed." };
+      await writeManifest(manifestFile, manifest);
+      throw error;
+    }
+  }
+  if (!["submitting", "submitted"].includes(manifest.status)) stop("The distribution manifest is not executable.");
+  const registry = createRegistry(script, provider);
+  const confirmation = await registry.awaitConfirmation(manifest.tx.txId, Number(process.env.CARDANO_CONFIRMATION_TIMEOUT_MS ?? "120000"));
+  if (!confirmation.confirmed) stop("Distribution remains unconfirmed; resume the original manifest for reconciliation.");
+  await verifyDistribution(provider, signers, script, manifest);
+  manifest.confirmation = confirmation;
+  manifest.status = "confirmed";
+  await writeManifest(manifestFile, manifest);
+  console.log(JSON.stringify({ manifest: manifestFile, network: "preprod", provider: manifest.provider,
+    status: manifest.status, txId: manifest.tx.txId, confirmation, readiness: manifest.readiness }, null, 2));
+}
+
 async function confirmationOrStop(registry, txId, timeout) {
   const result = await registry.awaitConfirmation(txId, timeout);
   if (!result.confirmed) stop(`Transaction ${txId} remains unconfirmed; reconcile it before resuming.`);
@@ -363,13 +497,14 @@ const commands = {
   readiness,
   "verify-provider": verifyProvider,
   prepare,
+  distribute,
   smoke,
 };
 
 const command = process.argv[2];
 
 if (!Object.hasOwn(commands, command)) {
-  stop("Usage: live.mjs <setup|readiness|verify-provider|prepare|smoke>");
+  stop("Usage: live.mjs <setup|readiness|verify-provider|prepare|distribute|smoke>");
 }
 
 await commands[command]();

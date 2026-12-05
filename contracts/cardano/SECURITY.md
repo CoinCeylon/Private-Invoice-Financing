@@ -126,6 +126,22 @@ only. Public BIP-39 vectors are confined to offline tests and the live tooling
 explicitly rejects them. These controls are suitable for dedicated valueless
 Preprod demo wallets, not production key custody.
 
+## Phase 6B funding distribution controls
+
+The funding utility is planning-only by default. It selects only buyer
+enterprise-address ADA-only UTxOs, excludes script/reference outputs and
+registry assets, and creates ordinary key-controlled outputs: independent
+funding and collateral for supplier and lender plus buyer collateral and
+change. It does not execute Plutus scripts or mint assets. Minimum ADA,
+protocol-derived collateral, fee and transaction-size bounds are checked using
+current provider parameters.
+
+Execution requires both `CARDANO_LIVE_TEST=true` and `--execute`. The buyer is
+the sole required signer. A sanitized ignored manifest is persisted before
+submission, transitions to `submitting` before the single POST, and retains
+the original transaction ID for reconciliation. Provider ambiguity never
+causes an automatic retry, replacement transaction or provider switch.
+
 ## Phase 6.1 provider controls
 
 Demeter is the recommended Preprod transport following Blockfrost's announced

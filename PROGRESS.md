@@ -45,6 +45,7 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 
 ## Log
 
+- **5 Dec**: P3 added Phase 6B buyer-funded distribution planning and explicit execution controls. The default plan sends independent 90 ADA funding and 10 ADA collateral outputs to supplier and lender, plus buyer collateral and change; planning never signs or submits. Existing wallets remain preserved, no live distribution was executed, and Cardano tests pass 52/52.
 - **5 Dec**: P3 applied the verified Demeter configuration hotfix: explicit `.demeter.run` base URL, `project_id` authentication, strict endpoint/token validation, normalized `/api/v0` paths, live protocol/cost-model validation and a read-only `provider:verify` command. Existing wallets remain preserved; no wallet file was read or changed and no live transaction was submitted. Cardano tests: 50/50.
 - **5 Dec**: P3 added explicit Demeter/legacy-Blockfrost Preprod selection, header-authenticated Demeter transport, network-magic verification, weighted request pacing and provider-safe live tooling. All 49 Cardano package tests pass offline. No credentials were generated and no live request or transaction was made.
 - **5 Dec**: P3 locally implemented Phase 6 demo signers, cryptographically verified witness merging, signed Blockfrost submission, wallet setup/readiness/preparation commands and a resumable opt-in Preprod smoke test. All 43 Cardano package tests pass. No credentials were generated and no live transaction was submitted; funded Preprod verification remains pending.
