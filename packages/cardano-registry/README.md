@@ -465,6 +465,30 @@ ambiguous and only the original transaction is reconciled. Building or
 submitting a replacement requires an explicit operator recovery decision after
 the diagnostic establishes that the original cannot confirm.
 
+### Phase 6C.5 controlled recovery
+
+`preprod:recover-pledge` is plan-only by default. It verifies the recorded
+manifest identity, confirmed registration, unchanged Available UTxO, exact
+original pledge body, positive serialized-output minimum-ADA shortfall and
+current input/collateral evidence. It then builds and evaluates a corrected
+unsigned pledge and writes a separate ignored recovery plan without rewriting
+the original manifest. The current provider has no mempool query, so the plan
+records that status as unsupported and requires a final operator check before
+execution.
+
+```bash
+CARDANO_SMOKE_MANIFEST=.cardano-wallets/runs/<recorded-manifest>.json \
+pnpm --filter @invoice-veil/cardano-registry preprod:recover-pledge
+```
+
+Only an explicit, separately approved execution may sign and submit. It
+requires `CARDANO_LIVE_TEST=true`, `-- --execute`, the exact replacement ID and
+plan hash from the plan, revalidates the UTxO and unsigned body, signs with the
+existing supplier/lender wallets, submits once, and records a separate journal.
+This execution path was not run in Phase 6C.5. Ambiguous submission is journaled
+and never automatically retried; the existing smoke flow's second pledge is
+read-only and accepted only for structured `script-rejected` evidence.
+
 Sanitized resumable manifests are stored under `.cardano-wallets/runs`. They
 contain public signer hashes, transaction IDs, fees, execution budgets, UTxO
 references, states, events and provider name—but no mnemonic or API key. A

@@ -238,6 +238,27 @@ reviewed validator/blueprint, script-address and signer identities must match
 before reconciliation. The recorded manifest remains the source of the
 original transaction ID and attempt history.
 
+## Phase 6C.5 controlled pledge recovery
+
+Recovery is a separate plan and journal workflow. Eligibility requires the
+original pledge to be unconfirmed/unindexed, a positive serialized-output
+minimum-ADA shortfall proving ledger invalidity, available input and collateral
+evidence, and the same authenticated Available registry UTxO. A provider 404
+alone never authorizes replacement. Mempool status is explicitly unsupported
+by the current Blockfrost-compatible interface and is a required final manual
+check. The original smoke manifest and unsigned transaction remain unchanged.
+
+Planning builds and evaluates one corrected unsigned pledge and persists its
+body hash, CBOR, signer hashes, reviewed validator/blueprint identity, min-ADA
+evidence and immutable plan hash in a separate ignored file. Execution requires
+`CARDANO_LIVE_TEST=true`, `--execute`, an exact approved replacement ID and plan
+hash, fresh provider/UTxO/body revalidation and a non-reentrant lock. It loads
+the existing wallets only after those checks, submits exactly once and records
+intent, confirmation or ambiguity in a separate journal. Ambiguous submission
+is never retried automatically. After confirmation the registry state, lender,
+commitment and events are checked; a second pledge is read-only and must produce
+structured `script-rejected` evidence.
+
 ## Phase 6C.4 ledger-validity diagnostics and output minimums
 
 Mesh CST redeemer tags are normalized from the encoded numeric enumeration

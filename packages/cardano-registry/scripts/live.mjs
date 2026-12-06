@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rmdir, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { AppWallet, MeshTxBuilder, cst, getOutputMinLovelace, resolveTxHash } from "@meshsdk/core";
@@ -9,7 +9,8 @@ import { encodeDatum } from "../dist/encoding.js";
 import { providerFromEnvironment } from "../dist/provider.js";
 import { createRegistry } from "../dist/registry.js";
 import { buildDistribution } from "../dist/distribution.js";
-import { canSubmitPledge, normalizeRecoveryState } from "../dist/recovery.js";
+import { canSubmitPledge, normalizeRecoveryState, recoveryEligibility, recoveryExecutionAuthorization,
+  recoveryPlanHash } from "../dist/recovery.js";
 import { compareRedeemerBudgets, decodeCstOutput, normalizeRedeemerPurpose } from "../dist/ledgerDiagnostics.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -471,6 +472,217 @@ async function diagnosePledge() {
   }, null, 2));
 }
 
+function recoveryArgs() {
+  const args = process.argv.slice(3);
+  let execute = false;
+  for (const arg of args) {
+    if (arg === "--execute") execute = true;
+    else stop("Usage: preprod:recover-pledge [-- --execute]");
+  }
+  return { execute };
+}
+
+function recoveryPlanPath() {
+  const configured = process.env.CARDANO_RECOVERY_PLAN;
+  if (configured) {
+    const resolved = path.resolve(configured);
+    if (!resolved.startsWith(RUN_DIR + path.sep)) stop("Recovery plans must remain inside .cardano-wallets/runs.");
+    return resolved;
+  }
+  return path.join(RUN_DIR, `pledge-recovery-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(4).toString("hex")}.json`);
+}
+
+async function writeRecoveryPlan(file, plan) {
+  await mkdir(RUN_DIR, { recursive: true, mode: 0o700 });
+  // wx makes plan creation atomic and never overwrites an approved or prior plan.
+  await writeFile(file, JSON.stringify(plan, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+}
+
+async function recoverPledge() {
+  const { execute } = recoveryArgs();
+  requirePreprod(execute);
+  const configuredManifest = process.env.CARDANO_SMOKE_MANIFEST;
+  if (!configuredManifest) stop("CARDANO_SMOKE_MANIFEST must point to the recorded smoke manifest.");
+  const manifestFile = path.resolve(configuredManifest);
+  if (!manifestFile.startsWith(RUN_DIR + path.sep)) stop("Smoke manifests must remain inside .cardano-wallets/runs.");
+  const manifest = JSON.parse(await readFile(manifestFile, "utf8"));
+  const { script, checksum } = await blueprintIdentity();
+  // Recovery never reads wallet credentials in planning mode.
+  validateSmokeManifest(manifest, script, checksum);
+  if (typeof manifest.registrationTxId !== "string" ||
+      manifest.registrationConfirmation?.confirmed !== true ||
+      typeof manifest.pledgeTxId !== "string" || !manifest.pledgeUnsigned?.cbor ||
+      typeof manifest.availableUtxoRef !== "string") {
+    stop("The manifest does not contain a confirmed registration, exact failed pledge, and authenticated Available UTxO.");
+  }
+  const configuredPlan = recoveryPlanPath();
+  if (execute) {
+    if (!await exists(configuredPlan)) stop("CARDANO_RECOVERY_PLAN must point to an existing recovery plan for execution.");
+    const plan = JSON.parse(await readFile(configuredPlan, "utf8"));
+    if (plan.kind !== "pledge-recovery" || plan.version !== 1 || plan.status !== "planned" ||
+        plan.network !== "preprod" || plan.provider !== process.env.CARDANO_PROVIDER ||
+        plan.validatorHash !== script.policyId || plan.blueprintSha256 !== checksum || plan.scriptAddress !== script.address ||
+        plan.planHash !== recoveryPlanHash(plan)) {
+      stop("The recovery plan is malformed, stale, or has been changed.");
+    }
+    const authorization = recoveryExecutionAuthorization({ liveTest: process.env.CARDANO_LIVE_TEST,
+      execute, approvedTxId: process.env.CARDANO_RECOVERY_APPROVED_TX_ID,
+      approvedPlanHash: process.env.CARDANO_RECOVERY_APPROVED_PLAN_HASH, plan });
+    if (!authorization.authorized) stop(`Explicit recovery authorization failed: ${authorization.reasons.join(", ")}.`);
+    if (plan.originalPledgeTxId !== manifest.pledgeTxId || plan.invoiceKey !== manifest.invoiceKey ||
+        plan.originalRegistryUtxoRef !== manifest.availableUtxoRef) {
+      stop("The recovery plan does not match the recorded manifest identity.");
+    }
+    const provider = providerFromEnvironment(process.env);
+    const { script: executionScript } = await blueprintIdentity();
+    const registry = createRegistry(executionScript, provider);
+    const currentEntry = await registry.getEntry(plan.invoiceKey);
+    if (!currentEntry || currentEntry.state !== "Available" || currentEntry.utxoRef !== plan.originalRegistryUtxoRef ||
+        currentEntry.commitment !== manifest.commitment) {
+      stop("The recovery plan is stale: the authenticated Available UTxO or commitment changed.");
+    }
+    const originalNow = provider.fetchTransaction ? await provider.fetchTransaction(plan.originalPledgeTxId).catch(() => null) : null;
+    if (originalNow) stop("The original pledge is now indexed; do not submit a replacement.");
+    const mnemonics = await loadMnemonics();
+    const signers = await signersFrom(mnemonics);
+    if (signers.supplier.keyHash !== plan.signerHashes.supplier || signers.lender.keyHash !== plan.signerHashes.lender) {
+      stop("Configured supplier/lender wallets do not match the approved recovery plan.");
+    }
+    // Rebuild and compare the exact approved replacement immediately before signing.
+    const fresh = await registry.pledge(plan.invoiceKey, signers.lender.keyHash);
+    if (fresh.txId !== plan.replacementTxId || fresh.cbor !== plan.replacementCbor) {
+      stop("The approved replacement plan is stale; current provider data produced a different unsigned transaction.");
+    }
+    const tx = { cbor: plan.replacementCbor, txId: plan.replacementTxId,
+      requiredSigners: plan.replacementRequiredSigners };
+    if (!/^[0-9a-f]{64}$/.test(resolveTxHash(tx.cbor)) || resolveTxHash(tx.cbor) !== tx.txId) {
+      stop("The approved replacement body hash is invalid.");
+    }
+    const lock = path.join(RUN_DIR, ".pledge-recovery.lock");
+    try { await mkdir(lock, { mode: 0o700 }); } catch (error) {
+      if (error?.code === "EEXIST") stop("Another pledge recovery is already in progress.");
+      throw error;
+    }
+    const journalFile = `${configuredPlan}.journal.json`;
+    const journal = { kind: "pledge-recovery-attempt", planHash: plan.planHash,
+      originalPledgeTxId: plan.originalPledgeTxId, replacementTxId: plan.replacementTxId,
+      status: "intent-persisted", createdAt: new Date().toISOString(),
+      history: [{ status: "intent-persisted", at: new Date().toISOString() }] };
+    try {
+      await writeFile(journalFile, JSON.stringify(journal, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+      const submission = await submitBuilt(registry, tx, [signers.supplier, signers.lender]);
+      journal.status = "submitted";
+      journal.submittedAt = submission.submittedAt;
+      journal.history.push({ status: journal.status, at: new Date().toISOString() });
+      await writeFile(journalFile, JSON.stringify(journal, null, 2) + "\n", { mode: 0o600 });
+      const confirmation = await registry.awaitConfirmation(plan.replacementTxId,
+        Number(process.env.CARDANO_CONFIRMATION_TIMEOUT_MS ?? "120000"));
+      if (!confirmation.confirmed) {
+        journal.status = "ambiguous";
+        journal.confirmation = confirmation;
+        journal.history.push({ status: journal.status, at: new Date().toISOString() });
+        await writeFile(journalFile, JSON.stringify(journal, null, 2) + "\n", { mode: 0o600 });
+        stop("Replacement submission remains unconfirmed; do not resubmit. Reconcile the journal and transaction ID.");
+      }
+      const pledged = await registry.getEntry(plan.invoiceKey);
+      if (!pledged || pledged.state !== "Pledged" || pledged.lender !== plan.signerHashes.lender ||
+          pledged.commitment !== plan.commitment) {
+        stop("Confirmed replacement does not match the expected Pledged registry state.");
+      }
+      journal.status = "confirmed";
+      journal.confirmation = confirmation;
+      journal.pledgedUtxoRef = pledged.utxoRef;
+      journal.history.push({ status: journal.status, at: new Date().toISOString() });
+      await writeFile(journalFile, JSON.stringify(journal, null, 2) + "\n", { mode: 0o600 });
+      console.log(JSON.stringify({ mode: "executed", plan: configuredPlan, journal: journalFile,
+        replacementTxId: plan.replacementTxId, confirmation, status: "confirmed" }, null, 2));
+    } catch (error) {
+      if (journal.status === "intent-persisted") journal.status = "ambiguous";
+      journal.error = { code: error?.code ?? "submit-failed", message: error?.message ?? "Recovery submission failed." };
+      journal.history.push({ status: journal.status, at: new Date().toISOString(), error: journal.error });
+      await writeFile(journalFile, JSON.stringify(journal, null, 2) + "\n", { mode: 0o600 }).catch(() => undefined);
+      throw error;
+    } finally {
+      await rmdir(lock).catch(() => undefined);
+    }
+    return;
+  }
+
+  const provider = providerFromEnvironment(process.env);
+  const registry = createRegistry(script, provider);
+  const parameters = await provider.parameters();
+  const original = decodedPledgeEvidence(manifest.pledgeUnsigned.cbor, manifest.pledgeTxId, script,
+    parameters.protocol.coinsPerUtxoSize);
+  const oldRegistryOutput = original.outputs.find(output => output.registry);
+  if (!oldRegistryOutput || !/^[-]?\d+$/.test(String(oldRegistryOutput.difference))) {
+    stop("The original pledge does not contain verifiable registry output min-ADA evidence.");
+  }
+  const shortfall = -BigInt(oldRegistryOutput.difference);
+  const refs = [...new Set([...(Array.isArray(original.inputs) ? original.inputs : []),
+    ...(Array.isArray(original.collateral) ? original.collateral : [])])];
+  const ledgerInputs = [];
+  const availability = [];
+  for (const inputRef of refs) {
+    const match = /^(\S+)#(\d+)$/.exec(inputRef);
+    if (!match) continue;
+    const rows = await provider.fetchUTxOs(match[1], Number(match[2]));
+    availability.push({ ref: inputRef, available: rows.length > 0,
+      role: original.collateral?.includes(inputRef) ? "collateral" : "input" });
+    ledgerInputs.push(...rows);
+  }
+  const originalTx = provider.fetchTransaction ? await provider.fetchTransaction(manifest.pledgeTxId).catch(() => null) : null;
+  const recordedIo = provider.fetchTransactionIO ? await provider.fetchTransactionIO(manifest.pledgeTxId).catch(() => null) : null;
+  const entry = await registry.getEntry(manifest.invoiceKey);
+  if (!entry || entry.state !== "Available" || entry.commitment !== manifest.commitment ||
+      entry.utxoRef !== manifest.availableUtxoRef) {
+    stop("The authenticated invoice is no longer Available at the recorded UTxO; recovery is not eligible.");
+  }
+  let originalEvaluation = null;
+  try { originalEvaluation = await provider.evaluate(manifest.pledgeUnsigned.cbor, ledgerInputs); } catch { /* negative evaluation is evidence, not authorization alone */ }
+  const allInputsAvailable = availability.length === refs.length && availability.every(item => item.available);
+  const originalInvalid = shortfall > 0n && !originalTx?.validContract && original.bodyHashMatchesRecordedTxId && allInputsAvailable;
+  const observation = recoveryEligibility({
+    originalConfirmed: Boolean(manifest.pledgeConfirmation?.confirmed) || originalTx?.validContract === true,
+    originalPending: Boolean(manifest.pledgeStatus === "submitted" || (originalTx && originalTx.validContract === undefined)),
+    originalIndexed: Boolean(originalTx || recordedIo), originalInvalid,
+    originalAvailableUtxoRef: manifest.availableUtxoRef, currentAvailableUtxoRef: entry.utxoRef,
+    minAdaShortfall: shortfall, inputEvidenceAvailable: allInputsAvailable,
+    mempoolStatus: "unsupported",
+  });
+  if (!observation.eligible) stop(`Recovery is not eligible: ${observation.reasons.join(", ")}.`);
+
+  const fresh = await registry.pledge(manifest.invoiceKey, manifest.signers.lender);
+  const freshEvidence = decodedPledgeEvidence(fresh.cbor, fresh.txId, script, parameters.protocol.coinsPerUtxoSize);
+  const freshRegistryOutput = freshEvidence.outputs.find(output => output.registry);
+  const expectedSigners = [manifest.signers.supplier, manifest.signers.lender];
+  if (!freshRegistryOutput || BigInt(freshRegistryOutput.difference) < 0n ||
+      freshEvidence.requiredSigners.length !== 2 ||
+      freshEvidence.requiredSigners.some(key => !expectedSigners.includes(key)) ||
+      new Set(freshEvidence.requiredSigners).size !== 2) {
+    stop("The corrected replacement pledge failed output-min-ADA or signer verification.");
+  }
+  const planWithoutHash = {
+    kind: "pledge-recovery", version: 1, status: "planned", network: "preprod",
+    provider: process.env.CARDANO_PROVIDER, invoiceKey: manifest.invoiceKey, commitment: manifest.commitment,
+    originalPledgeTxId: manifest.pledgeTxId, originalRegistryUtxoRef: manifest.availableUtxoRef,
+    replacementTxId: fresh.txId, replacementCbor: fresh.cbor, replacementRequiredSigners: fresh.requiredSigners,
+    validatorHash: script.policyId, blueprintSha256: checksum, scriptAddress: script.address,
+    signerHashes: { supplier: manifest.signers.supplier, lender: manifest.signers.lender },
+    minAdaEvidence: { actual: oldRegistryOutput.actualLovelace, required: oldRegistryOutput.minimumLovelace,
+      shortfall: shortfall.toString() }, mempoolStatus: "unsupported", createdAt: new Date().toISOString(),
+  };
+  const plan = { ...planWithoutHash, planHash: recoveryPlanHash(planWithoutHash) };
+  await writeRecoveryPlan(configuredPlan, plan);
+  console.log(JSON.stringify({ mode: "plan-only", network: "preprod", provider: process.env.CARDANO_PROVIDER,
+    manifest: manifestFile, plan: configuredPlan, planHash: plan.planHash, eligibility: observation,
+    original: { txId: manifest.pledgeTxId, registryUtxoRef: manifest.availableUtxoRef,
+      indexed: Boolean(originalTx || recordedIo), inputAvailability: availability,
+      minAda: plan.minAdaEvidence, evaluator: Array.isArray(originalEvaluation) ? "returned" : "unavailable" },
+    replacement: { txId: fresh.txId, outputMinAda: freshRegistryOutput.minimumLovelace,
+      outputDifference: freshRegistryOutput.difference, requiredSigners: freshEvidence.requiredSigners },
+    note: "Unsigned replacement plan only. No wallet credentials were read; no transaction was signed or submitted." }, null, 2));
+}
+
 async function writeManifest(file, manifest) {
   await mkdir(RUN_DIR, { recursive: true, mode: 0o700 });
   await writeFile(file, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
@@ -793,6 +1005,7 @@ const commands = {
   "verify-provider": verifyProvider,
   "evaluate-provider": evaluateProvider,
   "diagnose-pledge": diagnosePledge,
+  "recover-pledge": recoverPledge,
   prepare,
   distribute,
   smoke,
@@ -801,7 +1014,7 @@ const commands = {
 const command = process.argv[2];
 
 if (!Object.hasOwn(commands, command)) {
-  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|diagnose-pledge|prepare|distribute|smoke>");
+  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|diagnose-pledge|recover-pledge|prepare|distribute|smoke>");
 }
 
 await commands[command]();
