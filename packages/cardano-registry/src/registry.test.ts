@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { RegistryError } from "@invoice-veil/shared";
 import { test } from "node:test";
-import { DEFAULT_PROTOCOL_PARAMETERS, DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST, cst, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
+import { DEFAULT_PROTOCOL_PARAMETERS, DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST, cst, getOutputMinLovelace, pubKeyAddress, serializeAddressObj } from "@meshsdk/core";
 import type { IFetcher, UTxO } from "@meshsdk/core";
 import { loadBlueprint } from "./blueprint.js";
 import { createRegistry } from "./registry.js";
@@ -103,11 +103,36 @@ test("all spending builders preserve the token and pass offline Plutus evaluatio
     assert.equal(next.version, item.action === "amend" ? 1 : 0, item.action);
     assert.equal(next.lender, item.action === "pledge" || item.state !== "Available" ? lender : null, item.action);
     assert.ok(BigInt(successor[0].value.coins) >= 3000000n, item.action);
+    const successorDatum = successor[0].datum && typeof successor[0].datum === "object" && "cbor" in successor[0].datum ? successor[0].datum.cbor : "";
+    const minimum = getOutputMinLovelace({ address: script.address,
+      amount: [{ unit: "lovelace", quantity: "0" }, ...[...(successor[0].value.assets ?? new Map())].map(([unit, quantity]) => ({ unit, quantity: quantity.toString() }))],
+      datum: { type: "Inline", data: { content: successorDatum, type: "CBOR" } },
+    }, DEFAULT_PROTOCOL_PARAMETERS.coinsPerUtxoSize);
+    assert.ok(BigInt(successor[0].value.coins) >= minimum, `${item.action} output is below minimum ADA`);
     assert.ok(successor[0].value.assets?.has(script.policyId + invoiceKey), item.action);
     assert.equal(cst.deserializeTx(tx.cbor).witnessSet().redeemers()?.values()[0]?.data().toCbor(), item.redeemer, item.action);
     const result = await new cst.OfflineEvaluatorScalus(offlineFetcher, "preprod").evaluateTx(tx.cbor, [...funds, input]);
     assert.deepEqual(result.map(x => x.tag), ["SPEND"], item.action);
   }
+});
+
+test("pledge tops up the registry output when the Pledged datum increases minimum ADA", async () => {
+  const source = record();
+  source.output.amount[0] = { unit: "lovelace", quantity: "1780030" };
+  const tx = await createRegistry(script, provider(source)).pledge(invoiceKey, lender);
+  const successor = body(tx).outputs.find(output => output.address === script.address);
+  assert.ok(successor);
+  const expectedMinimum = getOutputMinLovelace({
+    address: script.address,
+    amount: successor.value.assets ? [
+      { unit: "lovelace", quantity: "0" },
+      ...[...successor.value.assets.entries()].map(([unit, quantity]) => ({ unit, quantity: quantity.toString() })),
+    ] : [{ unit: "lovelace", quantity: "0" }],
+    datum: { type: "Inline", data: { content: successor.datum && typeof successor.datum === "object" && "cbor" in successor.datum ? successor.datum.cbor : "", type: "CBOR" } },
+  }, DEFAULT_PROTOCOL_PARAMETERS.coinsPerUtxoSize);
+  assert.ok(BigInt(successor.value.coins) >= expectedMinimum);
+  assert.ok(BigInt(successor.value.coins) > 1780030n);
+  assert.equal(successor.value.assets?.get(script.policyId + invoiceKey), 1n);
 });
 
 test("ineligible pledge reaches the script evaluator", async () => {

@@ -444,10 +444,20 @@ pnpm --filter @invoice-veil/cardano-registry preprod:diagnose-pledge
 The diagnostic decodes the exact recorded unsigned CBOR, checks its local body
 hash against the recorded ID, reports inputs/reference/collateral overlap,
 fee, validity, redeemers and encoded budgets, fetches current input evidence,
-re-evaluates through the selected evaluator, and compares current registry
-state. It never signs, submits, funds, creates a replacement transaction or
-writes the manifest. A provider 404 is not proof that an ambiguous submission
-was rejected; wait for the bounded confirmation/reconciliation result.
+decodes native assets and inline datums, calculates trusted serialized-output
+minimum ADA, re-evaluates through the selected evaluator, and compares current
+registry state. It also builds a fresh unsigned pledge preview for comparison;
+this preview is never signed or submitted. It never funds, creates a replacement
+transaction or writes the manifest. A provider 404 is not proof that an
+ambiguous submission was rejected; wait for the bounded
+confirmation/reconciliation result.
+
+The builder preserves all existing registry assets and lovelace, but raises the
+registry output to the greater of its existing lovelace and the current
+serialized-output minimum required by the network parameters. This matters for
+pledge and other datum-changing spends because the lender field increases the
+inline datum size. The top-up is balanced from the authorized funding inputs;
+the validator and state transitions are unchanged.
 
 Smoke recovery keeps registration and pledge status independently. A confirmed
 pledge is idempotently skipped. A pledge ID without confirmation is treated as

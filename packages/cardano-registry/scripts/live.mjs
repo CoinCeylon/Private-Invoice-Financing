@@ -10,6 +10,7 @@ import { providerFromEnvironment } from "../dist/provider.js";
 import { createRegistry } from "../dist/registry.js";
 import { buildDistribution } from "../dist/distribution.js";
 import { canSubmitPledge, normalizeRecoveryState } from "../dist/recovery.js";
+import { compareRedeemerBudgets, decodeCstOutput, normalizeRedeemerPurpose } from "../dist/ledgerDiagnostics.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const WALLET_DIR = path.join(ROOT, ".cardano-wallets");
@@ -257,7 +258,8 @@ function transactionMetrics(tx) {
 function stringifyCst(value) {
   try {
     if (value === undefined || value === null) return undefined;
-    return typeof value.toString === "function" ? value.toString() : String(value);
+    const core = typeof value.toCore === "function" ? value.toCore() : value;
+    return typeof core.toString === "function" ? core.toString() : String(core);
   } catch { return undefined; }
 }
 
@@ -275,13 +277,48 @@ function optionalBodyValue(body, method) {
   try { return typeof body?.[method] === "function" ? body[method]() : undefined; } catch { return undefined; }
 }
 
-function decodedPledgeEvidence(cbor, recordedTxId, script) {
+function addAmounts(target, amounts, multiplier = 1n) {
+  for (const amount of amounts ?? []) {
+    const previous = target.get(amount.unit) ?? 0n;
+    target.set(amount.unit, previous + BigInt(amount.quantity) * multiplier);
+  }
+}
+
+function valueConservation(inputUtxos, outputs, fee) {
+  if (!Array.isArray(inputUtxos) || !Array.isArray(outputs) || !/^\d+$/.test(String(fee))) return "unverified";
+  const consumed = new Map();
+  const produced = new Map();
+  for (const input of inputUtxos) addAmounts(consumed, input.output.amount);
+  for (const output of outputs) addAmounts(produced, output.assets);
+  addAmounts(produced, [{ unit: "lovelace", quantity: String(fee) }]);
+  const units = new Set([...consumed.keys(), ...produced.keys()]);
+  const differences = Object.fromEntries([...units]
+    .map(unit => [unit, (consumed.get(unit) ?? 0n) - (produced.get(unit) ?? 0n)])
+    .filter(([, value]) => value !== 0n)
+    .map(([unit, value]) => [unit, value.toString()]));
+  return { matches: Object.keys(differences).length === 0, differences };
+}
+
+function registryTokenConservation(inputUtxos, outputs, policyId, invoiceKey) {
+  if (!Array.isArray(inputUtxos) || !Array.isArray(outputs)) return "unverified";
+  const expectedUnit = policyId + invoiceKey;
+  const inputAmounts = inputUtxos.flatMap(input => input.output.amount).filter(asset => asset.unit.startsWith(policyId));
+  const outputAmounts = outputs.flatMap(output => output.assets).filter(asset => asset.unit.startsWith(policyId));
+  const inputExpected = inputAmounts.find(asset => asset.unit === expectedUnit)?.quantity ?? "0";
+  const outputExpected = outputAmounts.find(asset => asset.unit === expectedUnit)?.quantity ?? "0";
+  const unexpected = [...new Set([...inputAmounts, ...outputAmounts].map(asset => asset.unit))].filter(unit => unit !== expectedUnit);
+  return { expectedUnit, inputQuantity: inputExpected, outputQuantity: outputExpected,
+    exactlyOnePreserved: inputExpected === "1" && outputExpected === "1" && unexpected.length === 0,
+    unexpectedRegistryUnits: unexpected };
+}
+
+function decodedPledgeEvidence(cbor, recordedTxId, script, coinsPerUtxoSize) {
   const decoded = cst.deserializeTx(cbor);
   const body = decoded.body();
   const witnesses = decoded.witnessSet();
   const redeemers = witnesses.redeemers?.()?.values?.() ?? [];
   const budgets = [...redeemers].map(redeemer => ({
-    purpose: stringifyCst(redeemer.tag?.()) ?? "unverified",
+    purpose: normalizeRedeemerPurpose(redeemer.tag?.()),
     index: stringifyCst(redeemer.index?.()) ?? "unverified",
     memory: stringifyCst(redeemer.exUnits?.().mem?.()) ?? "unverified",
     steps: stringifyCst(redeemer.exUnits?.().steps?.()) ?? "unverified",
@@ -292,22 +329,14 @@ function decodedPledgeEvidence(cbor, recordedTxId, script) {
   const inputSet = new Set(Array.isArray(inputRefs) ? inputRefs : []);
   const collateralSet = new Set(Array.isArray(collateralRefs) ? collateralRefs : []);
   const overlap = [...inputSet].filter(ref => collateralSet.has(ref));
-  let scriptIntegrityHash = "unverified";
-  try { scriptIntegrityHash = stringifyCst(optionalBodyValue(body, "scriptIntegrityHash")) ?? "unverified"; } catch { /* optional by era */ }
   const validity = {
-    start: stringifyCst(optionalBodyValue(body, "validityStartInterval")) ?? "unverified",
-    ttl: stringifyCst(optionalBodyValue(body, "ttl")) ?? "unverified",
+    start: optionalBodyValue(body, "validityStartInterval") === undefined ? "absent" : stringifyCst(optionalBodyValue(body, "validityStartInterval")),
+    ttl: optionalBodyValue(body, "ttl") === undefined ? "absent" : stringifyCst(optionalBodyValue(body, "ttl")),
   };
-  const outputs = (() => {
-    try {
-      return [...(body.outputs?.().values?.() ?? [])].map(output => {
-        const core = output.toCore?.();
-        const address = core?.address ?? stringifyCst(output.address?.()) ?? "unverified";
-        const amounts = core?.value?.coins !== undefined ? [{ unit: "lovelace", quantity: String(core.value.coins) }] : "unverified";
-        return { address, amounts, registry: address === script.address };
-      });
-    } catch { return "unverified"; }
-  })();
+  const outputs = [...(body.outputs?.().values?.() ?? [])].map(output => {
+    const decoded = decodeCstOutput(output, coinsPerUtxoSize);
+    return { ...decoded, registry: decoded.address === script.address };
+  });
   const fee = stringifyCst(body.fee?.()) ?? "unverified";
   return {
     bodyHash: resolveTxHash(cbor), recordedTxId,
@@ -320,8 +349,15 @@ function decodedPledgeEvidence(cbor, recordedTxId, script) {
     inputCollateralOverlap: overlap,
     outputs,
     redeemers: budgets,
+    requiredSigners: [...(body.requiredSigners?.()?.values?.() ?? [])].map(value => stringifyCst(value)),
     scriptVersion: "Plutus V3 (reviewed blueprint)", scriptIdentity: script.policyId,
-    scriptIntegrityHash, scriptIntegrityVerification: "unverified",
+    scriptIntegrityHash: stringifyCst(optionalBodyValue(body, "scriptDataHash")) ?? "unverified",
+    scriptIntegrityVerification: "unverified",
+    totalCollateral: stringifyCst(optionalBodyValue(body, "totalCollateral")) ?? "absent",
+    collateralReturn: optionalBodyValue(body, "collateralReturn")
+      ? decodeCstOutput(optionalBodyValue(body, "collateralReturn"), coinsPerUtxoSize)
+      : "absent",
+    mint: [...(optionalBodyValue(body, "mint") ?? new Map())].map(([unit, quantity]) => ({ unit: String(unit), quantity: String(quantity) })),
     validity,
   };
 }
@@ -341,17 +377,23 @@ async function diagnosePledge() {
   const provider = providerFromEnvironment(process.env);
   const evaluatorNetwork = await provider.verifyNetwork?.();
   const registry = createRegistry(script, provider);
-  const evidence = decodedPledgeEvidence(manifest.pledgeUnsigned.cbor, manifest.pledgeTxId, script);
+  const parameters = await provider.parameters();
+  const evidence = decodedPledgeEvidence(manifest.pledgeUnsigned.cbor, manifest.pledgeTxId, script,
+    parameters.protocol.coinsPerUtxoSize);
   const refs = [...new Set([...(Array.isArray(evidence.inputs) ? evidence.inputs : []),
     ...(Array.isArray(evidence.collateral) ? evidence.collateral : [])])];
   const ledgerInputs = [];
+  const consumedInputs = [];
+  const collateralInputs = [];
   const availability = [];
   for (const ref of refs) {
     const match = /^(\S+)#(\d+)$/.exec(ref);
     if (!match) continue;
     const rows = await provider.fetchUTxOs(match[1], Number(match[2]));
-    availability.push({ ref, available: rows.length > 0 });
+    const isCollateral = Array.isArray(evidence.collateral) && evidence.collateral.includes(ref);
+    availability.push({ ref, role: isCollateral ? "collateral" : "input", available: rows.length > 0 });
     ledgerInputs.push(...rows);
+    (isCollateral ? collateralInputs : consumedInputs).push(...rows);
   }
   let evaluation;
   try {
@@ -365,34 +407,66 @@ async function diagnosePledge() {
   const budgetComparison = (() => {
     if (!Array.isArray(encodedBudgets) || !Array.isArray(evaluation)) return "unverified";
     const current = evaluation.map(item => ({
-      purpose: item.tag, index: String(item.index), memory: String(item.budget?.mem), steps: String(item.budget?.steps),
+      purpose: normalizeRedeemerPurpose(item.tag), index: String(item.index), memory: String(item.budget?.mem), steps: String(item.budget?.steps),
     }));
-    const normalize = value => String(value).toLowerCase().replace(/^\[object object\]$/, "unverified").replace(/^spend$/, "spend").replace(/^mint$/, "mint");
-    const expected = encodedBudgets.map(item => ({ purpose: normalize(item.purpose), index: String(item.index), memory: String(item.memory), steps: String(item.steps) }));
-    const actual = current.map(item => ({ ...item, purpose: normalize(item.purpose) }));
-    return { matches: expected.length === actual.length && expected.every(item => actual.some(candidate =>
-      candidate.purpose === item.purpose && candidate.index === item.index && candidate.memory === item.memory && candidate.steps === item.steps)),
-      encoded: expected, current: actual };
+    const expected = encodedBudgets.map(item => ({ purpose: normalizeRedeemerPurpose(item.purpose), index: String(item.index), memory: String(item.memory), steps: String(item.steps) }));
+    return { ...compareRedeemerBudgets(expected, current), encoded: expected, current };
   })();
   const entry = await registry.getEntry(manifest.invoiceKey).catch(() => null);
   const recordedIo = provider.fetchTransactionIO ? await provider.fetchTransactionIO(manifest.pledgeTxId).catch(() => null) : null;
-  const parameters = await provider.parameters();
   const feeBound = evidence.fee === "unverified" ? "unverified" :
     (BigInt(parameters.protocol.minFeeA) * BigInt(evidence.sizeBytes) + BigInt(parameters.protocol.minFeeB)).toString();
   const registryOutput = recordedIo?.outputs?.find(output => output.output.address === script.address);
   const registryAda = registryOutput?.output.amount?.find(asset => asset.unit === "lovelace")?.quantity;
+  const conservation = valueConservation(consumedInputs, evidence.outputs, evidence.fee);
+  const tokenConservation = registryTokenConservation(consumedInputs, evidence.outputs, script.policyId, manifest.invoiceKey);
+  const availableCollateral = collateralInputs.reduce((total, input) => total + BigInt(input.output.amount.find(asset => asset.unit === "lovelace")?.quantity ?? "0"), 0n);
+  const requiredCollateral = /^\d+$/.test(String(evidence.fee))
+    ? (BigInt(evidence.fee) * BigInt(parameters.protocol.collateralPercent) + 99n) / 100n : null;
+  let freshPreview;
+  try {
+    const fresh = await registry.pledge(manifest.invoiceKey, manifest.signers.lender);
+    const freshEvidence = decodedPledgeEvidence(fresh.cbor, fresh.txId, script, parameters.protocol.coinsPerUtxoSize);
+    const freshEvaluation = await provider.evaluate(fresh.cbor, []);
+    const oldOutput = evidence.outputs.find(output => output.registry);
+    const newOutput = freshEvidence.outputs.find(output => output.registry);
+    freshPreview = {
+      txId: fresh.txId,
+      transaction: freshEvidence,
+      evaluation: freshEvaluation,
+      differences: { fee: [evidence.fee, freshEvidence.fee], sizeBytes: [evidence.sizeBytes, freshEvidence.sizeBytes],
+        registryLovelace: [oldOutput?.actualLovelace ?? "unverified", newOutput?.actualLovelace ?? "unverified"],
+        registryMinimumLovelace: [oldOutput?.minimumLovelace ?? "unverified", newOutput?.minimumLovelace ?? "unverified"],
+        assets: [oldOutput?.assets ?? "unverified", newOutput?.assets ?? "unverified"],
+        integrityHash: [evidence.scriptIntegrityHash, freshEvidence.scriptIntegrityHash] },
+    };
+  } catch (error) {
+    freshPreview = { status: "unavailable", code: error?.code ?? "provider-unavailable", detail: error?.message ?? "fresh unsigned pledge preview failed" };
+  }
   console.log(JSON.stringify({
     mode: "read-only", network: "preprod", provider: process.env.CARDANO_PROVIDER,
     evaluator: provider.evaluatorName, evaluatorNetwork, manifest: manifestFile,
     reviewedIdentity: { validatorHash: script.policyId, blueprintSha256: checksum, scriptAddress: script.address },
     transaction: evidence,
     ledger: { inputAvailability: availability, recordedTransactionIndexed: Boolean(recordedIo),
+      valueConservation: conservation, registryTokenConservation: tokenConservation,
       registryEntry: entry ? { state: entry.state, utxoRef: entry.utxoRef, commitment: entry.commitment,
         supplier: entry.supplier, buyer: entry.buyer, lender: entry.lender ?? null } : null },
-    signers: { supplier: manifest.signers.supplier, lender: manifest.signers.lender },
+    signers: { requiredByBody: evidence.requiredSigners, expectedSupplier: manifest.signers.supplier,
+      expectedLender: manifest.signers.lender, fundingInputOwnership: "unverified without wallet address derivation",
+      collateralInputOwnership: "unverified without wallet address derivation" },
     evaluation: { encodedBudgets, current: evaluation, budgetComparison },
+    freshUnsignedPledgePreview: freshPreview,
     limits: { fee: evidence.fee, minimumFeeBound: feeBound,
-      recordedRegistryOutputLovelace: registryAda ?? "unverified", outputMinAda: "unverified", tokenConservation: "unverified" },
+      minimumFeeStatus: "lower-bound only; final signed witness size is not verified",
+      transactionSizeBytes: evidence.sizeBytes, maximumTransactionSizeBytes: parameters.protocol.maxTxSize,
+      maximumExecutionUnits: { memory: parameters.protocol.maxTxExMem, steps: parameters.protocol.maxTxExSteps },
+      recordedRegistryOutputLovelace: registryAda ?? "unverified",
+      collateral: { availableLovelace: availableCollateral.toString(), requiredLovelace: requiredCollateral?.toString() ?? "unverified",
+        encodedTotalCollateral: evidence.totalCollateral },
+      outputMinAda: evidence.outputs.map(output => ({ address: output.address, actual: output.actualLovelace,
+        required: output.minimumLovelace, difference: output.difference, satisfied: BigInt(output.difference) >= 0n })),
+      tokenConservation: tokenConservation === "unverified" ? "unverified" : tokenConservation.exactlyOnePreserved },
     conclusion: "Read-only evidence only; no exact root cause is claimed without a definite ledger/provider result.",
   }, null, 2));
 }

@@ -1,4 +1,4 @@
-import { MeshTxBuilder, cst, pubKeyAddress, resolveTxHash, serializeAddressObj } from "@meshsdk/core";
+import { MeshTxBuilder, cst, getOutputMinLovelace, pubKeyAddress, resolveTxHash, serializeAddressObj } from "@meshsdk/core";
 import type { Action, UTxO } from "@meshsdk/core";
 import { RegistryError } from "@invoice-veil/shared";
 import type { CardanoRegistry, UnsignedTx } from "@invoice-veil/shared";
@@ -59,6 +59,18 @@ export function createRegistry(script: RegistryScript, provider: RegistryProvide
     ]);
     validateParameters(parameters);
     const { protocol, costModels } = parameters;
+    const registryAssets = input
+      ? input.output.amount.filter(asset => asset.unit !== "lovelace").map(asset => ({ ...asset }))
+      : [{ unit: script.policyId + next.invoiceKey, quantity: "1" }];
+    const existingRegistryLovelace = input ? ada(input) : 0n;
+    const minimumRegistryLovelace = BigInt(getOutputMinLovelace({
+      address: script.address,
+      amount: registryAssets,
+      datum: { type: "Inline", data: { content: inlineDatum, type: "CBOR" } },
+    }, protocol.coinsPerUtxoSize));
+    const registryLovelace = existingRegistryLovelace > minimumRegistryLovelace
+      ? existingRegistryLovelace : minimumRegistryLovelace;
+    const registryAmount = [{ unit: "lovelace", quantity: registryLovelace.toString() }, ...registryAssets];
     const funds = new Map<string, UTxO>();
     for (const utxo of walletUtxos) {
       if (utxo.output.address !== wallet || !validValue(utxo)) {
@@ -129,9 +141,7 @@ export function createRegistry(script: RegistryScript, provider: RegistryProvide
         builder.mintPlutusScriptV3().mint("1", script.policyId, next.invoiceKey)
           .mintingScript(script.code).mintRedeemerValue(redeemer, "CBOR");
       }
-      builder.txOut(script.address, input ? input.output.amount.map(asset => ({ ...asset })) : [
-        { unit: script.policyId + next.invoiceKey, quantity: "1" },
-      ]).txOutInlineDatumValue(inlineDatum, "CBOR");
+      builder.txOut(script.address, registryAmount).txOutInlineDatumValue(inlineDatum, "CBOR");
       for (const signer of requiredSigners) builder.requiredSignerHash(signer);
 
       let cbor: string;

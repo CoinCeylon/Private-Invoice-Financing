@@ -238,6 +238,31 @@ reviewed validator/blueprint, script-address and signer identities must match
 before reconciliation. The recorded manifest remains the source of the
 original transaction ID and attempt history.
 
+## Phase 6C.4 ledger-validity diagnostics and output minimums
+
+Mesh CST redeemer tags are normalized from the encoded numeric enumeration
+(`Spend=0`, `Mint=1`) and Ogmios string tags before comparing purpose/index and
+execution units. Memory and CPU are compared as integers; missing, duplicate,
+unexpected and unsupported redeemers fail the comparison.
+
+Diagnostics decode the actual CST output value map, including lovelace, policy
+IDs, asset names, quantities, addresses and inline datum CBOR. They use the
+trusted Mesh serialized-output minimum-ADA calculation with the current
+`coinsPerUtxoSize`; no JSON-length estimate or fabricated invoice asset is
+used. The recorded pledge's registry output is 284 bytes and requires
+1,913,640 lovelace at 4,310 coins/byte, but contains 1,780,030, confirming a
+133,610-lovelace shortfall. The original registration output is 253 bytes and
+contains its required 1,780,030 lovelace.
+
+The spending builder now preserves all input assets and existing lovelace while
+raising the successor registry output to the greater of the preserved amount
+and the current serialized-output minimum. Mesh rebalances the difference from
+authorized funding inputs and change. This is covered by a regression test for
+Available-to-Pledged datum growth and does not alter the Aiken validator,
+interfaces or state transitions. Fresh pledge preview remains unsigned and
+read-only. Script-data-hash recomputation with an independent ledger library is
+still reported as unverified.
+
 P4 continues to compute and interpret the opaque commitment, including fresh
 salt on amendments, and verifies proofs on Midnight. P2 should match a verified
 proof to the confirmed registry commitment.
