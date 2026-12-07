@@ -22,6 +22,40 @@ type EvaluatorOptions = {
 const MAX_RESPONSE_BYTES = 1_000_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 
+export interface ValidationEvidence {
+  provider: "ogmios";
+  method: "evaluateTransaction";
+  httpStatus: number;
+  correlationMatches: true;
+  rpcCode: 3010;
+  failures: { purpose: string; index: number; code: 3012; validationError: string; traces: string[] }[];
+}
+
+export class OgmiosValidationError extends RegistryError {
+  constructor(readonly evidence: ValidationEvidence) {
+    super("script-rejected", "Ogmios returned correlated script validation failure.");
+  }
+}
+
+export function parseValidationFailure(value: unknown, status: number, secret = ""): ValidationEvidence | null {
+  const row = value as any;
+  if (!row || row.code !== 3010 || !Array.isArray(row.data) || !row.data.length || row.data.length > 64) return null;
+  const failures: ValidationEvidence["failures"] = [];
+  for (const item of row.data) {
+    const pointer = item?.validator;
+    const failure = item?.error;
+    if (!pointer || !["spend", "mint", "publish", "withdraw", "vote", "propose"].includes(pointer.purpose) ||
+        !safeInteger(pointer.index) || failure?.code !== 3012 ||
+        typeof failure.data?.validationError !== "string" || !Array.isArray(failure.data.traces) ||
+        !failure.data.traces.every((trace: unknown) => typeof trace === "string")) return null;
+    failures.push({ purpose: pointer.purpose, index: pointer.index, code: 3012,
+      validationError: diagnostic(failure.data.validationError, secret || undefined),
+      traces: failure.data.traces.slice(0, 16).map((trace: string) => diagnostic(trace, secret || undefined)) });
+  }
+  return { provider: "ogmios", method: "evaluateTransaction", httpStatus: status,
+    correlationMatches: true, rpcCode: 3010, failures };
+}
+
 function diagnostic(value: string, secret?: string): string {
   const credential = secret ? value.split(secret).join("[redacted-credential]") : value;
   return credential.replace(/\b[0-9a-f]{2,}\b/gi, "[redacted-hex]")
@@ -258,6 +292,15 @@ export function ogmiosEvaluator(url: string, apiKey: string, options: EvaluatorO
         let parsed: unknown;
         try { parsed = text ? JSON.parse(text) : undefined; } catch {
           throw new RegistryError("provider-unavailable", "Ogmios returned malformed JSON-RPC data (category=malformed).");
+        }
+        // Some Ogmios HTTP ports deliver correlated JSON-RPC failures with 400.
+        if ((response.status === 400 || response.ok) && method === "evaluateTransaction") {
+          const candidate = parsed as Record<string, unknown> | undefined;
+          if (candidate?.jsonrpc === "2.0" && candidate.id === id &&
+              (candidate.method === undefined || candidate.method === method)) {
+            const evidence = parseValidationFailure(candidate.error, response.status, secret);
+            if (evidence) throw new OgmiosValidationError(evidence);
+          }
         }
         if (!response.ok) {
           if (transientStatus(response.status) && attempt < 2 && Date.now() < deadline) {

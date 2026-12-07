@@ -23,6 +23,7 @@
     "provider:evaluate": "pnpm run build && node scripts/live.mjs evaluate-provider",
     "preprod:diagnose-pledge": "pnpm run build && node scripts/live.mjs diagnose-pledge",
     "preprod:recover-pledge": "pnpm run build && node scripts/live.mjs recover-pledge",
+    "preprod:verify-pledge": "pnpm run build && node scripts/live.mjs verify-pledge",
     "wallet:distribute": "pnpm run build && node scripts/live.mjs distribute",
     "wallet:prepare": "pnpm run build && node scripts/live.mjs prepare",
     "preprod:smoke": "pnpm run build && node scripts/live.mjs smoke"

@@ -11,6 +11,8 @@ import { createRegistry } from "../dist/registry.js";
 import { buildDistribution } from "../dist/distribution.js";
 import { canSubmitPledge, normalizeRecoveryState, recoveryEligibility, recoveryExecutionAuthorization,
   recoveryPlanHash } from "../dist/recovery.js";
+import { verifyConfirmedRecoveryEvidence, verifyGenuineSecondPledgeEvidence,
+  verifyHistoricalPledgeEvents, verifyPledgeContext, pledgeAcceptance, balancePledgeEvaluation } from "../dist/liveVerification.js";
 import { compareRedeemerBudgets, decodeCstOutput, normalizeRedeemerPurpose } from "../dist/ledgerDiagnostics.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -683,6 +685,145 @@ async function recoverPledge() {
     note: "Unsigned replacement plan only. No wallet credentials were read; no transaction was signed or submitted." }, null, 2));
 }
 
+async function verifyPledge() {
+  if (process.argv.length > 3) stop("Usage: live.mjs verify-pledge");
+  requirePreprod(false);
+  if (process.env.CARDANO_LIVE_TEST === "true") stop("CARDANO_LIVE_TEST must remain false for read-only pledge verification.");
+  const configuredManifest = process.env.CARDANO_SMOKE_MANIFEST;
+  const configuredPlan = process.env.CARDANO_RECOVERY_PLAN;
+  if (!configuredManifest || !configuredPlan) stop("CARDANO_SMOKE_MANIFEST and CARDANO_RECOVERY_PLAN are required.");
+  const manifestFile = path.resolve(configuredManifest);
+  const planFile = path.resolve(configuredPlan);
+  if (!manifestFile.startsWith(RUN_DIR + path.sep) || !planFile.startsWith(RUN_DIR + path.sep)) {
+    stop("Smoke manifests and recovery plans must remain inside .cardano-wallets/runs.");
+  }
+  const journalFile = `${planFile}.journal.json`;
+  if (!await exists(journalFile)) stop("The recovery execution journal is required for pledge verification.");
+  const [manifest, plan, journal] = await Promise.all([
+    readFile(manifestFile, "utf8").then(JSON.parse), readFile(planFile, "utf8").then(JSON.parse),
+    readFile(journalFile, "utf8").then(JSON.parse),
+  ]);
+  const { script, checksum } = await blueprintIdentity();
+  validateSmokeManifest(manifest, script, checksum);
+  if (plan.kind !== "pledge-recovery" || plan.version !== 1 || plan.network !== "preprod" ||
+      plan.provider !== process.env.CARDANO_PROVIDER || plan.validatorHash !== script.policyId ||
+      plan.blueprintSha256 !== checksum || plan.scriptAddress !== script.address ||
+      plan.planHash !== recoveryPlanHash(plan)) {
+    stop("The recovery plan identity or hash is invalid.");
+  }
+  const recoveryEvidence = verifyConfirmedRecoveryEvidence(plan, journal, {
+    invoiceKey: manifest.invoiceKey, pledgeTxId: manifest.pledgeTxId, availableUtxoRef: manifest.availableUtxoRef,
+  });
+  if (!recoveryEvidence.valid) stop(`Recovery evidence is inconsistent: ${recoveryEvidence.reasons.join(", ")}.`);
+  const provider = providerFromEnvironment(process.env);
+  const registry = createRegistry(script, provider);
+  const [parameters, registrationTx, pledgeTx] = await Promise.all([
+    provider.parameters(), provider.fetchTransaction?.(manifest.registrationTxId),
+    provider.fetchTransaction?.(plan.replacementTxId),
+  ]);
+  if (!registrationTx?.validContract || !pledgeTx?.validContract) {
+    stop("Confirmed registration and replacement pledge must both be indexed with valid_contract=true.");
+  }
+  const entry = await registry.getEntry(plan.invoiceKey);
+  if (!entry || entry.state !== "Pledged" || entry.invoiceKey !== plan.invoiceKey ||
+      entry.supplier !== manifest.signers.supplier || entry.buyer !== manifest.signers.buyer ||
+      entry.lender !== manifest.signers.lender || entry.commitment !== manifest.commitment ||
+      entry.utxoRef !== journal.pledgedUtxoRef) {
+    stop("The current authenticated registry state is not the confirmed Pledged replacement.");
+  }
+  const currentRef = /^(\S+)#(\d+)$/.exec(entry.utxoRef);
+  if (!currentRef) stop("The current Pledged UTxO reference is malformed.");
+  const currentRows = await provider.fetchUTxOs(currentRef[1], Number(currentRef[2]));
+  if (currentRows.length !== 1) stop("The current Pledged UTxO could not be resolved uniquely.");
+  const current = currentRows[0];
+  const registryAssets = current.output.amount.filter(asset => asset.unit.startsWith(script.policyId));
+  if (current.output.address !== script.address || registryAssets.length !== 1 ||
+      registryAssets[0].unit !== script.policyId + plan.invoiceKey || registryAssets[0].quantity !== "1" ||
+      !current.output.plutusData) {
+    stop("The current Pledged output failed validator-address, datum or token authentication.");
+  }
+  let minimumLovelace;
+  try {
+    minimumLovelace = BigInt(getOutputMinLovelace({ address: current.output.address,
+      amount: current.output.amount, datum: { type: "Inline", data: { content: current.output.plutusData, type: "CBOR" } },
+    }, parameters.protocol.coinsPerUtxoSize));
+  } catch { stop("The current Pledged output minimum-ADA calculation failed."); }
+  const actualLovelace = BigInt(current.output.amount.find(asset => asset.unit === "lovelace")?.quantity ?? "0");
+  if (actualLovelace < minimumLovelace) stop("The current Pledged output is below the current minimum ADA.");
+
+  let secondEvaluation;
+  const verificationProvider = { ...provider, evaluate: async (cbor, inputs) => {
+    cbor = balancePledgeEvaluation(cbor, inputs, parameters, script);
+    const call = { cbor, inputs };
+    secondEvaluation = call;
+    try { call.result = await provider.evaluate(cbor, inputs); return call.result; }
+    catch (error) { call.error = error; throw error; }
+  } };
+  const secondRegistry = createRegistry(script, verificationProvider);
+  let secondError;
+  try { await secondRegistry.pledge(plan.invoiceKey, plan.signerHashes.lender); }
+  catch (error) { secondError = error; }
+  if (!secondError || !secondEvaluation?.cbor) {
+    stop("CRITICAL: the second pledge did not reach genuine transaction evaluation or unexpectedly succeeded.");
+  }
+  const secondTxId = resolveTxHash(secondEvaluation.cbor);
+  const secondEvidence = decodedPledgeEvidence(secondEvaluation.cbor, secondTxId, script,
+    parameters.protocol.coinsPerUtxoSize);
+  const evidenceResult = verifyGenuineSecondPledgeEvidence({
+    errorCode: secondEvaluation.error?.code ?? "unknown", structured: secondEvaluation.error?.evidence,
+    evaluator: provider.evaluatorName, capturedEvaluation: true, currentUtxoRef: entry.utxoRef,
+    evaluatedInputRefs: secondEvidence.inputs,
+    redeemers: Array.isArray(secondEvidence.redeemers) ? secondEvidence.redeemers.map(item => ({ purpose: item.purpose, index: item.index })) : [],
+  });
+  // Resolve current availability by address: fetchUTxOs alone returns historical outputs.
+  const availableInputs = [];
+  for (const address of new Set(secondEvaluation.inputs.map(input => input.output.address))) {
+    availableInputs.push(...await provider.fetchAddressUTxOs(address));
+  }
+  const context = verifyPledgeContext(secondEvaluation.cbor, script, current, availableInputs, parameters,
+    secondEvaluation.error?.evidence?.failures?.[0]?.index ?? -1);
+  const unchanged = await registry.getEntry(plan.invoiceKey);
+  if (!unchanged || JSON.stringify(unchanged) !== JSON.stringify(entry)) {
+    stop("The authenticated Pledged state changed after read-only second-pledge evaluation.");
+  }
+  const events = await registry.listEvents();
+  const historical = verifyHistoricalPledgeEvents(events, plan.invoiceKey, manifest.registrationTxId,
+    plan.replacementTxId, plan.originalPledgeTxId, secondTxId, registrationTx.slot);
+  if (!historical.valid) stop(`Historical registry evidence is inconsistent: ${historical.reasons.join(", ")}.`);
+  if (historical.invoiceEvents.find(event => event.kind === "pledged")?.slot !== pledgeTx.slot)
+    stop("Historical pledge slot differs from confirmed transaction.");
+  const cursorEvents = (await registry.listEvents(registrationTx.slot)).filter(event => event.invoiceKey === plan.invoiceKey);
+  if (cursorEvents.length !== 1 || cursorEvents[0].kind !== "pledged" || cursorEvents[0].txId !== plan.replacementTxId) {
+    stop("Exclusive registration-slot event cursor did not return exactly the confirmed pledge event.");
+  }
+  console.log(JSON.stringify({ mode: "read-only", network: "preprod", provider: process.env.CARDANO_PROVIDER,
+    evaluator: provider.evaluatorName, manifest: manifestFile, recoveryPlan: planFile, recoveryJournal: journalFile,
+    recoveryPlanHash: plan.planHash, registration: { txId: registrationTx.txHash, slot: registrationTx.slot, valid: registrationTx.validContract },
+    pledge: { txId: pledgeTx.txHash, slot: pledgeTx.slot, valid: pledgeTx.validContract, utxoRef: entry.utxoRef },
+    registry: { state: entry.state, invoiceKey: entry.invoiceKey, supplier: entry.supplier, buyer: entry.buyer,
+      lender: entry.lender, commitment: entry.commitment, tokenQuantity: registryAssets[0].quantity,
+      actualLovelace: actualLovelace.toString(), minimumLovelace: minimumLovelace.toString() },
+    secondPledge: { txId: secondTxId, status: evidenceResult.valid ? "structured-phase-2-validator-rejection" : "inconclusive",
+      category: evidenceResult.category, providerErrorCode: secondError.code,
+      structured: secondEvaluation.error?.evidence, failedConditions: evidenceResult.reasons,
+      originalExceptionPreserved: secondEvaluation.error === secondError,
+      transactionContext: context,
+      acceptance: pledgeAcceptance(evidenceResult.valid, context.valid, true, historical.valid),
+      evidenceBasis: "Reviewed Available-only Pledge branch and controlled offline Scalus comparison",
+      specificTransitionRejection: evidenceResult.valid && context.valid
+        ? "established by live rejection, verified context, reviewed Available-only rule and controlled offline comparison"
+        : "inconclusive",
+      exactRuntimePredicate: "not directly observed; generic validation error and empty traces do not identify a predicate",
+      registryStateUnchanged: true,
+      providerDetail: secondError.detail ?? "unavailable", redeemers: secondEvidence.redeemers },
+    events: historical.invoiceEvents.map(event => ({ kind: event.kind, txId: event.txId, slot: event.slot, state: event.entry.state })),
+    exclusiveCursor: cursorEvents.map(event => ({ kind: event.kind, txId: event.txId, slot: event.slot })),
+    note: "Read-only verification. No signing, submission, funding, manifest or journal modification occurred." }, null, 2));
+  if (!evidenceResult.valid) stop(`Second-pledge evidence failed: ${evidenceResult.reasons.join(", ")}.`);
+  if (!pledgeAcceptance(evidenceResult.valid, context.valid, true, historical.valid))
+    stop(`Security acceptance incomplete: ${context.failedConditions.join(", ")}.`);
+}
+
 async function writeManifest(file, manifest) {
   await mkdir(RUN_DIR, { recursive: true, mode: 0o700 });
   await writeFile(file, JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
@@ -1006,6 +1147,7 @@ const commands = {
   "evaluate-provider": evaluateProvider,
   "diagnose-pledge": diagnosePledge,
   "recover-pledge": recoverPledge,
+  "verify-pledge": verifyPledge,
   prepare,
   distribute,
   smoke,
@@ -1014,7 +1156,7 @@ const commands = {
 const command = process.argv[2];
 
 if (!Object.hasOwn(commands, command)) {
-  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|diagnose-pledge|recover-pledge|prepare|distribute|smoke>");
+  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|diagnose-pledge|recover-pledge|verify-pledge|prepare|distribute|smoke>");
 }
 
 await commands[command]();

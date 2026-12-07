@@ -259,6 +259,61 @@ is never retried automatically. After confirmation the registry state, lender,
 commitment and events are checked; a second pledge is read-only and must produce
 structured `script-rejected` evidence.
 
+Developer-confirmed Preprod evidence for the corrected recovery includes a
+valid confirmed registration and valid confirmed replacement pledge. The final
+signed pledge is 4,076 bytes, carries 1,913,640 lovelace and exactly one
+registry token, performs no mint or burn, records the expected lender and
+preserves the original commitment. This confirms the prior 133,610-lovelace
+construction defect was corrected; it does not by itself complete the
+standalone second-pledge or historical-event verification command.
+
+## Phase 6C.6 live second-pledge and event verification
+
+6C.6.1 now consumes a separate numeric Ogmios validation evidence object and
+captures the original evaluator exception alongside its CBOR. Textual schema
+names no longer authorize acceptance. Decoded input positions are compared
+with the failed spend pointer. Independent context checks now require the
+reviewed V3 script, intended Pledge/lender redeemer, actual Pledged inline datum,
+supplier/lender signers, unchanged successor datum, singleton token, conserved
+value, minimum ADA, live funding and separate adequate collateral, with no
+minting or unrelated actions. Mesh's dummy provisional fee/change are balanced
+from actual inputs before evaluation; no live datum is replaced.
+
+The reviewed Pledge branch requires current.state == Available and
+current.lender == None. A controlled offline Scalus comparison holds the
+invoice identity, funding, signers, script and successor constant while
+changing source state/lender: Available succeeds and Pledged fails.
+Acceptance combines this reviewed rule/test evidence with live correlated
+rejection, verified context, unchanged state and historical events. Generic
+validationError and empty traces do not identify an exact runtime predicate;
+that limitation is reported without imposing an unconditional failure.
+
+`preprod:verify-pledge` is a standalone read-only verifier. It requires a
+confirmed recovery journal and validates the recovery plan hash, original versus
+replacement transaction identity, reviewed script/blueprint identity and
+manifest consistency. It then queries the current authenticated registry state,
+checks supplier, buyer, lender, commitment, validator address, singleton token
+and current serialized minimum ADA, and confirms both registration and
+replacement pledge transactions are indexed with `valid_contract=true`.
+
+The second pledge is built against the current Pledged UTxO and sent only to the
+configured Ogmios evaluator. A bare `script-rejected` label is insufficient:
+the verifier requires structured phase-2/validator evidence, the current UTxO
+among evaluated inputs and a spend redeemer pointer. Missing inputs, spent
+outputs, malformed bodies, missing scripts/datums, invalid collateral, funding
+errors, unsupported eras, authentication, rate limiting, timeouts and generic
+provider errors are rejected as false positives. The second transaction is
+never signed or submitted, and the original Pledged state is fetched again
+after evaluation.
+
+Historical events are reconstructed through `registry.listEvents`, never from
+manifest data. The verifier requires exactly one registration event and one
+replacement pledge event for the invoice, correct slots and Available-to-Pledged
+ordering, no event for the failed original or second-pledge evaluation, and a
+registration-slot exclusive cursor returning only the pledge event. This
+prevents repeated pledging of one authenticated record but does not prove global
+invoice-key uniqueness across separately registered tokens.
+
 ## Phase 6C.4 ledger-validity diagnostics and output minimums
 
 Mesh CST redeemer tags are normalized from the encoded numeric enumeration

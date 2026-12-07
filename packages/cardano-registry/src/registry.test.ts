@@ -7,6 +7,7 @@ import { loadBlueprint } from "./blueprint.js";
 import { createRegistry } from "./registry.js";
 import { decodeDatum, encodeDatum, encodeRegister, encodeSpend } from "./encoding.js";
 import type { RegistryProvider } from "./provider.js";
+import { verifyPledgeContext, pledgeAcceptance, balancePledgeEvaluation } from "./liveVerification.js";
 
 const script = loadBlueprint();
 const buyer = "bb".repeat(28);
@@ -154,6 +155,83 @@ test("ineligible pledge reaches the script evaluator", async () => {
   });
   await assert.rejects(registry.pledge(invoiceKey, lender), { code: "script-rejected" });
   assert.ok(calls > 0);
+});
+
+test("controlled reviewed-validator comparison isolates Available versus Pledged pledge", async () => {
+  // Synthetic offline UTxOs only: same identity, value, funds, signers and script.
+  // The source state/lender change; the intended successor is identical.
+  const available = record("Available");
+  const pledged = record("Pledged");
+  const positiveProvider = provider(available);
+  const valid = await createRegistry(script, { ...positiveProvider, evaluate: async (cbor, inputs) =>
+    positiveProvider.evaluate(balancePledgeEvaluation(cbor, inputs, await positiveProvider.parameters(), script), inputs)
+  }).pledge(invoiceKey, lender);
+  assert.ok(valid.cbor);
+  let captured = "";
+  let original: unknown;
+  const base = provider(pledged);
+  await assert.rejects(createRegistry(script, { ...base, evaluate: async (cbor, inputs) => {
+    cbor = balancePledgeEvaluation(cbor, inputs, await base.parameters(), script);
+    captured = cbor;
+    try { return await base.evaluate(cbor, inputs); }
+    catch (error) {
+      assert.ok(error && typeof error === "object" && "message" in error &&
+        String(error.message).startsWith("Error evaluated"),
+        "Controlled failure must originate from offline script evaluation.");
+      original = new RegistryError("script-rejected", "Synthetic offline Scalus validation failure");
+      throw original;
+    }
+  } }).pledge(invoiceKey, lender), error => error === original);
+  const inputs = cst.deserializeTx(captured).body().toCore().inputs;
+  const index = inputs.findIndex(input => input.txId === pledged.input.txHash);
+  const parameters = await base.parameters();
+  const check = (cbor = captured, expected = pledged, reviewed = script, pointer = index) =>
+    verifyPledgeContext(cbor, reviewed, expected, [...funds, pledged], parameters, pointer);
+  assert.deepEqual(check().failedConditions, []);
+  assert.equal(check().valid, true);
+  assert.equal(check(captured, pledged, script, index + 1).valid, false);
+  assert.equal(check(captured, available).valid, false);
+  assert.equal(check(captured, pledged, { ...script, policyId: "ff".repeat(28) }).valid, false);
+  const altered = cst.deserializeTx(captured);
+  const witness = altered.witnessSet();
+  const redeemers = witness.redeemers()!;
+  const redeemer = redeemers.values()[0];
+  redeemer.setData(cst.deserializePlutusData(encodeSpend("close")));
+  redeemers.setValues([redeemer]);
+  witness.setRedeemers(redeemers);
+  assert.equal(check(new cst.Transaction(altered.body(), witness, altered.auxiliaryData()).toCbor()).checks.pledgeRedeemer, false);
+  redeemer.setData(cst.deserializePlutusData(encodeSpend("pledge", buyer)));
+  redeemers.setValues([redeemer]); witness.setRedeemers(redeemers);
+  assert.equal(check(new cst.Transaction(altered.body(), witness, altered.auxiliaryData()).toCbor()).checks.pledgeRedeemer, false);
+  assert.equal(check(captured, { ...pledged, output: { ...pledged.output, plutusData: available.output.plutusData } }).valid, false);
+  const alteredCore = cst.deserializeTx(captured).toCore();
+  alteredCore.body.requiredExtraSignatures = [];
+  assert.equal(check(cst.Transaction.fromCore(alteredCore).toCbor()).checks.signers, false);
+  alteredCore.body.fee += 1n;
+  assert.equal(check(cst.Transaction.fromCore(alteredCore).toCbor()).checks.valueConservation, false);
+  assert.equal(pledgeAcceptance(true, true, true, true), true); // Empty traces do not affect this decision.
+  for (let missing = 0; missing < 4; missing++) {
+    const flags = [true, true, true, true]; flags[missing] = false;
+    assert.equal(pledgeAcceptance(flags[0], flags[1], flags[2], flags[3]), false);
+  }
+});
+
+test("concurrent diagnostic evaluations preserve their own original exception and CBOR", async () => {
+  const attempts = await Promise.all([1, 2].map(async marker => {
+    const original = new RegistryError("script-rejected", `Synthetic rejection ${marker}`);
+    const calls: string[] = [];
+    const base = provider(record("Pledged"));
+    const registry = createRegistry(script, { ...base, evaluate: async cbor => {
+      calls.push(cbor);
+      await Promise.resolve();
+      throw original;
+    } });
+    await assert.rejects(registry.pledge(invoiceKey, lender), error => error === original);
+    return { original, calls };
+  }));
+  assert.notEqual(attempts[0].original, attempts[1].original);
+  assert.notEqual(attempts[0].calls, attempts[1].calls);
+  assert.ok(attempts.every(attempt => attempt.calls.length === 1 && attempt.calls[0].length > 0));
 });
 
 test("rejects missing, duplicate, forged and stale registry records", async () => {

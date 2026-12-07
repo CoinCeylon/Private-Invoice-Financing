@@ -489,6 +489,57 @@ This execution path was not run in Phase 6C.5. Ambiguous submission is journaled
 and never automatically retried; the existing smoke flow's second pledge is
 read-only and accepted only for structured `script-rejected` evidence.
 
+### Phase 6C.6 live verification
+
+The 6C.6.1 correction carries correlated HTTP 200/400 Ogmios 3010/3012
+evidence separately from diagnostic text and correlates its spend index with
+the decoded transaction inputs. The original evaluator exception is captured
+at the evaluation boundary. Reports distinguish this evidence from proof of a
+particular validator predicate. Acceptance requires correlated rejection,
+independently checked transaction context, unchanged authenticated state and
+historical events. Empty traces do not automatically fail acceptance. The exact
+runtime predicate is not claimed to have been observed.
+
+Mesh's provisional body contains a 1000 ADA placeholder fee and dummy change.
+For this diagnostic only, these are replaced with a conservative protocol fee
+and change computed from actual selected inputs. The actual on-chain datum,
+script, redeemer and signers are preserved. This balanced unsigned body is
+the body sent to Ogmios and independently checked. It is never submitted.
+The controlled offline comparison uses the same reviewed compiled validator:
+Available-to-Pledged succeeds; Pledged-to-Pledged fails. Synthetic inputs
+are confined to tests. Re-run the live verifier to verify this revised body.
+
+After the developer confirms the recovery journal, the standalone verifier
+reconciles the confirmed registration and replacement pledge, authenticates the
+current Pledged UTxO and minimum ADA, then constructs a second pledge against
+that current UTxO. It requires the transaction to reach the configured Ogmios
+evaluator and accepts only structured phase-2 validator evidence; missing-input,
+collateral, funding, authentication, rate-limit, timeout and generic provider
+errors fail closed. The transaction is never signed or submitted.
+
+```bash
+export CARDANO_LIVE_TEST=false
+export CARDANO_SMOKE_MANIFEST=.cardano-wallets/runs/<recorded-manifest>.json
+export CARDANO_RECOVERY_PLAN=.cardano-wallets/runs/<confirmed-recovery-plan>.json
+pnpm --filter @invoice-veil/cardano-registry preprod:verify-pledge
+```
+
+The command separately verifies exactly one registration and one confirmed
+pledge event for the invoice, their slot ordering, absence of events for the
+failed original and second-pledge evaluation, and exclusive-cursor behavior
+after the registration slot. These checks do not establish global invoice-key
+uniqueness across separately registered tokens; that remains an indexing and
+application-level responsibility.
+
+The developer has confirmed the corrected replacement on Preprod: the
+registration is valid and confirmed, and the replacement pledge is valid with
+a 4,076-byte signed body, a 1,913,640-lovelace registry output, one registry
+token, no mint/burn, the expected lender and the original commitment. The
+133,610-lovelace minimum-ADA defect was corrected without changing the
+validator or frozen interfaces. Full standalone second-pledge and event
+verification remains an explicit read-only command, not an automatic smoke
+step.
+
 Sanitized resumable manifests are stored under `.cardano-wallets/runs`. They
 contain public signer hashes, transaction IDs, fees, execution budgets, UTxO
 references, states, events and provider name—but no mnemonic or API key. A
