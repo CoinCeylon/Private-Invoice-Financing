@@ -154,7 +154,7 @@ test("Blockfrost detects changing history and malformed JSON", async () => {
 
 test("Blockfrost parses transaction, UTxO, redeemer and CBOR evidence", async () => {
   const txId = "ab".repeat(32);
-  const datumHash = "cd".repeat(32);
+  const datumHash = "923918e403bf43c34b4ef6b48eb2ee04babed17320d8d1b9ff9ad086e86f44ec";
   const restore = withFetch(async url => {
     const path = new URL(String(url)).pathname;
     if (path.endsWith(`/txs/${txId}`)) return Response.json({ hash: txId, block: "ef".repeat(32),
@@ -681,4 +681,54 @@ test("Demeter submits raw CBOR once and maps an empty access rejection", async (
       assert.equal(submissions, 1);
     } finally { restore(); }
   }
+});
+
+test("Demeter deduplicates validated datum evidence but keeps mutable queries fresh", async () => {
+  let time = 0, datums = 0, metadata = 0;
+  const hash = "923918e403bf43c34b4ef6b48eb2ee04babed17320d8d1b9ff9ad086e86f44ec";
+  const restore = withFetch(async url => {
+    const path = String(url);
+    if (path.endsWith("genesis")) return Response.json({ network_magic: 1 });
+    if (path.endsWith("/redeemers")) { metadata++; return Response.json([{ tx_index: 0, purpose: "spend", script_hash: "11".repeat(28), redeemer_data_hash: hash }]); }
+    datums++; return Response.json({ cbor: "d87980" });
+  });
+  try {
+    const provider = demeterProvider("opaque-key", { now: () => time, sleep: async ms => { time += ms; } });
+    await Promise.all([1, 2, 3].map(() => provider.fetchTransactionRedeemers!("ab".repeat(32))));
+    assert.equal(metadata, 3); assert.equal(datums, 1);
+    await provider.fetchTransactionRedeemers!("ab".repeat(32));
+    assert.equal(metadata, 4); assert.equal(datums, 1);
+  } finally { restore(); }
+});
+
+test("Demeter empty 429 imposes a shared minute cooldown and bounded exhaustion", async () => {
+  let time = 0, calls = 0;
+  const times: number[] = [];
+  const restore = withFetch(async url => {
+    if (String(url).endsWith("genesis")) return Response.json({ network_magic: 1 });
+    calls++; times.push(time); return new Response("", { status: 429 });
+  });
+  try {
+    const provider = demeterProvider("opaque-key", { now: () => time, random: () => 0,
+      sleep: async ms => { time += ms; }, readTimeoutMs: 300000 });
+    await assert.rejects(provider.fetchLatestBlock!(), /rate.limit|quota/i);
+    assert.equal(calls, 3);
+    assert.ok(times[1] - times[0] >= 60000);
+    assert.ok(times[2] - times[1] >= 120000);
+  } finally { restore(); }
+});
+
+test("datum hash mismatch is rejected and never cached", async () => {
+  let time = 0, calls = 0;
+  const restore = withFetch(async url => {
+    if (String(url).endsWith("genesis")) return Response.json({ network_magic: 1 });
+    if (String(url).endsWith("redeemers")) return Response.json([{ tx_index: 0, purpose: "spend", script_hash: "11".repeat(28), redeemer_data_hash: "ab".repeat(32) }]);
+    calls++; return Response.json({ cbor: "d87980" });
+  });
+  try {
+    const provider = demeterProvider("opaque-key", { now: () => time, sleep: async ms => { time += ms; } });
+    await assert.rejects(provider.fetchTransactionRedeemers!("cd".repeat(32)), /hash mismatch/);
+    await assert.rejects(provider.fetchTransactionRedeemers!("cd".repeat(32)), /hash mismatch/);
+    assert.equal(calls, 2);
+  } finally { restore(); }
 });

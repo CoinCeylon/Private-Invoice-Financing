@@ -1,5 +1,13 @@
 # P3 Phase 3 internal security review
 
+## Phase 7.2 pledge/default harness
+
+The same lifecycle run now supports Pledge and MarkDefaulted. Pledge requires
+supplier and selected lender authorization and preserves version 1. Default
+requires lender authorization and also preserves version 1, as required by the
+frozen transition logic. The transition does not establish repayment deadlines
+or business authorization. Live Phase 7.2 confirmation remains pending.
+
 ## Phase 7.1 lifecycle harness acceptance — 8 December 2026
 
 The internal lifecycle harness adds fresh synthetic registration/amendment
@@ -403,3 +411,11 @@ Their SHA-256 checksum is
 The purpose entries share the same compiled V3 script and have no parameters.
 The generated definitions confirm the datum field order, byte encoding and
 constructor indices documented in the [README](README.md).
+
+## Phase 7.2.1
+
+Demeter pacing, shared cooldown and validated bounded datum caching added.
+Existing pledge submission evidence is preserved; full live verification is
+still pending. See the Cardano package README for configuration, request-count
+comparison and the read-only verification command. No live transaction was
+signed or submitted.

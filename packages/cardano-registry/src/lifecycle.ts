@@ -12,7 +12,7 @@ import { authenticateRecord, utxoRef, valueFingerprint } from "./queries.js";
 import { assembleSignedTransaction } from "./signing.js";
 
 export const PROTECTED_INVOICE = "f70607ecc0528a38babd8b3fa90c1539313d0b075a026473fc1ae21fdce864af";
-export type Operation = "register" | "amend";
+export type Operation = "register" | "amend" | "pledge" | "default";
 type Status = "planned" | "intent" | "submitted" | "ambiguous" | "confirmed";
 export interface LifecyclePlan {
   operation: Operation; tx: UnsignedTx; predecessor: RegistryEntry | null;
@@ -24,7 +24,7 @@ export interface LifecycleRun {
   validatorHash: string; blueprintSha256: string; scriptAddress: string;
   invoiceKey: string; originalCommitment: string; updatedCommitment: string;
   signers: { buyer: string; supplier: string; lender: string };
-  expected: { state: "Available"; version: number; utxoRef: string | null };
+  expected: { state: "Available" | "Pledged" | "Defaulted"; version: number; utxoRef: string | null };
   operations: Partial<Record<Operation, LifecyclePlan>>;
   superseded: LifecyclePlan[];
   verification: Partial<Record<Operation, { slot: number; utxoRef: string; events: string[] }>>;
@@ -58,7 +58,7 @@ export function validateRun(run: LifecycleRun, script: RegistryScript, checksum:
     /^[0-9a-f]{56}$/.test(run.signers[role as keyof typeof run.signers])) &&
     new Set(Object.values(run.signers)).size === 3, "Invalid public signer identities.");
   for (const [operation, plan] of Object.entries(run.operations)) {
-    requireThat(["register", "amend"].includes(operation) && plan.operation === operation &&
+    requireThat(["register", "amend", "pledge", "default"].includes(operation) && plan.operation === operation &&
       plan.planHash === planHash(run, plan) && resolveTxHash(plan.tx.cbor) === plan.tx.txId,
     "Lifecycle plan integrity failure.");
   }
@@ -73,8 +73,10 @@ export function newLifecycle(script: RegistryScript, checksum: string, provider:
 }
 export function lifecycleDatum(run: LifecycleRun, operation: Operation) {
   return { invoiceKey: run.invoiceKey, commitment: operation === "register" ? run.originalCommitment : run.updatedCommitment,
-    buyer: run.signers.buyer, supplier: run.signers.supplier, lender: null, state: "Available" as const,
-    version: operation === "register" ? 0 : 1 };
+    buyer: run.signers.buyer, supplier: run.signers.supplier,
+    lender: operation === "pledge" || operation === "default" ? run.signers.lender : null,
+    state: operation === "pledge" ? "Pledged" as const : operation === "default" ? "Defaulted" as const : "Available" as const,
+    version: operation === "register" ? 0 : operation === "amend" ? 1 : 1 };
 }
 
 /** A single lock protects all mutations/submission for a run. Crashed locks require operator review. */
@@ -134,7 +136,9 @@ export function validateLifecycleTx(run: LifecycleRun, plan: LifecyclePlan, scri
   const datum = lifecycleDatum(run, plan.operation);
   const outputs = tx.body().outputs().map(output => decodeCstOutput(output, parameters.protocol.coinsPerUtxoSize));
   const successor = outputs.filter(output => output.address === script.address);
-  const expectedSigners = plan.operation === "register" ? [run.signers.buyer] : [run.signers.buyer, run.signers.supplier];
+  const expectedSigners = plan.operation === "register" ? [run.signers.buyer] :
+    plan.operation === "amend" ? [run.signers.buyer, run.signers.supplier] :
+    plan.operation === "pledge" ? [run.signers.supplier, run.signers.lender] : [run.signers.lender];
   requireThat(canonical([...plan.tx.requiredSigners].sort()) === canonical([...expectedSigners].sort()) &&
     canonical([...(body.requiredExtraSignatures ?? [])].sort()) === canonical([...expectedSigners].sort()), "Required signers mismatch.");
   requireThat(successor.length === 1 && successor[0].inlineDatum === encodeDatum(datum), "Successor datum mismatch.");
@@ -155,7 +159,8 @@ export function validateLifecycleTx(run: LifecycleRun, plan: LifecyclePlan, scri
   requireThat(new Set(refs).size === refs.length, "Duplicate inputs.");
   const consumed = refs.map(ref => byRef.get(ref));
   requireThat(consumed.every(Boolean), "Missing input evidence.");
-  const fundingAddress = serializeAddressObj(pubKeyAddress(run.signers.buyer), 0);
+  const fundingRole = plan.operation === "pledge" ? run.signers.supplier : plan.operation === "default" ? run.signers.lender : run.signers.buyer;
+  const fundingAddress = serializeAddressObj(pubKeyAddress(fundingRole), 0);
   const registryInputs = consumed.filter(input => input!.output.address === script.address);
   const redeemers = witness.redeemers()?.values() ?? [];
   requireThat(redeemers.length === 1, "Unexpected redeemers.");
@@ -168,10 +173,13 @@ export function validateLifecycleTx(run: LifecycleRun, plan: LifecyclePlan, scri
     requireThat(registryInputs.length === 1 && plan.predecessor && utxoRef(registryInputs[0]!) === plan.predecessor.utxoRef,
       "Amendment predecessor mismatch.");
     const record = authenticateRecord(script, registryInputs[0]!);
-    requireThat(record && encodeDatum(record.datum) === encodeDatum(lifecycleDatum(run, "register")) &&
+    const predecessorOperation = plan.operation === "amend" ? "register" : plan.operation === "pledge" ? "amend" : "pledge";
+    requireThat(record && encodeDatum(record.datum) === encodeDatum(lifecycleDatum(run, predecessorOperation)) &&
       !body.mint?.size && redeemer.tag() === 0 &&
       refs[Number(redeemer.index())] === plan.predecessor.utxoRef &&
-      redeemer.data().toCbor() === encodeSpend("amend", run.updatedCommitment), "Amendment context mismatch.");
+      redeemer.data().toCbor() === encodeSpend(plan.operation === "default" ? "markDefaulted" : plan.operation,
+        plan.operation === "amend" ? run.updatedCommitment : plan.operation === "pledge" ? run.signers.lender : undefined),
+      "Lifecycle spending redeemer/predecessor mismatch.");
     for (const asset of registryInputs[0]!.output.amount.filter(asset => asset.unit !== "lovelace"))
       requireThat(successor[0].assets.some(next => next.unit === asset.unit && next.quantity === asset.quantity), "Registry asset lost.");
   }
@@ -212,10 +220,11 @@ export interface LifecycleContext {
 async function currentPredecessor(context: LifecycleContext, run: LifecycleRun, operation: Operation) {
   const entry = await context.registry.getEntry(run.invoiceKey);
   if (operation === "register") { requireThat(entry === null, "Invoice already exists."); return null; }
-  const registration = run.operations.register;
-  requireThat(registration?.status === "confirmed" && run.verification.register, "Verify registration before amendment.");
-  requireThat(entry && entry.utxoRef === run.verification.register.utxoRef &&
-    encodeDatum(entry) === encodeDatum(lifecycleDatum(run, "register")), "Available registration predecessor is stale.");
+  const previous: Operation = operation === "amend" ? "register" : operation === "pledge" ? "amend" : "pledge";
+  requireThat(run.operations[previous]?.status === "confirmed" && run.verification[previous],
+    `Verify ${previous} before ${operation}.`);
+  requireThat(entry && entry.utxoRef === run.verification[previous]!.utxoRef &&
+    encodeDatum(entry) === encodeDatum(lifecycleDatum(run, previous)), `${operation} predecessor is stale.`);
   return entry;
 }
 async function evaluatePlan(context: LifecycleContext, run: LifecycleRun, plan: LifecyclePlan, parameters: BuildParameters) {
@@ -237,7 +246,9 @@ export async function planLifecycle(context: LifecycleContext, run: LifecycleRun
   requireThat(!previous || previous.status === "planned", "Attempted operations cannot be replanned.");
   const predecessor = await currentPredecessor(context, run, operation);
   const tx = operation === "register" ? await context.registry.register(lifecycleDatum(run, "register")) :
-    await context.registry.amend(run.invoiceKey, run.updatedCommitment);
+    operation === "amend" ? await context.registry.amend(run.invoiceKey, run.updatedCommitment) :
+    operation === "pledge" ? await context.registry.pledge(run.invoiceKey, run.signers.lender) :
+    await context.registry.markDefaulted(run.invoiceKey);
   const parameters = await context.provider.parameters();
   const plan: LifecyclePlan = { operation, tx, predecessor, parametersHash: lifecycleHash(parameters),
     planHash: "", status: "planned", history: [{ status: "planned", at: new Date().toISOString() }] };
@@ -328,11 +339,13 @@ export async function verifyLifecycle(context: LifecycleContext, run: LifecycleR
     valueFingerprint(matching[0]) === valueFingerprint(approvedUtxo) &&
     authenticateRecord(context.script, matching[0])?.datum.commitment === current.commitment, "Confirmed successor mismatch.");
   const events = (await context.registry.listEvents()).filter(event => event.invoiceKey === run.invoiceKey);
-  const operations: Operation[] = operation === "register" ? ["register"] : ["register", "amend"];
+  const sequence: Operation[] = ["register", "amend", "pledge", "default"];
+  const operations = sequence.slice(0, sequence.indexOf(operation) + 1);
   requireThat(events.length === operations.length, "Unexpected lifecycle history.");
   for (let index = 0; index < operations.length; index++) {
     const op = operations[index], event = events[index], expectedPlan = run.operations[op]!;
-    requireThat(event.kind === (op === "register" ? "registered" : "amended") &&
+    const eventKind = ({ register: "registered", amend: "amended", pledge: "pledged", default: "defaulted" } as const)[op];
+    requireThat(event.kind === eventKind &&
       event.txId === expectedPlan.tx.txId && encodeDatum(event.entry) === encodeDatum(lifecycleDatum(run, op)) &&
       event.slot === (op === operation ? transaction.slot : expectedPlan.slot) &&
       (index === 0 || event.slot >= events[index - 1].slot), "Lifecycle event identity/order/datum mismatch.");
@@ -341,7 +354,7 @@ export async function verifyLifecycle(context: LifecycleContext, run: LifecycleR
   requireThat(canonical(cursor) === canonical(events.filter(event => event.slot > events[0].slot)), "Exclusive lifecycle cursor mismatch.");
   plan.status = "confirmed"; plan.slot = transaction.slot;
   plan.history.push({ status: "confirmed", at: new Date().toISOString() });
-  run.expected = { state: "Available", version: current.version, utxoRef: current.utxoRef };
+  run.expected = { state: current.state as LifecycleRun["expected"]["state"], version: current.version, utxoRef: current.utxoRef };
   run.verification[operation] = { slot: transaction.slot, utxoRef: current.utxoRef, events: events.map(event => event.kind) };
   return { confirmed: true, ...run.verification[operation] };
 }

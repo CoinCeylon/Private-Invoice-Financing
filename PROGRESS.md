@@ -5,7 +5,7 @@ Where the project stands right now. `TASKS.md` is the plan; this file is the sta
 
 Last updated: **8 Dec 2026**
 
-## P3 Phase 7.1 — lifecycle harness implemented; live acceptance pending
+## P3 Phase 7.2 — pledge/default harness implemented; live acceptance pending
 
 Added one `preprod:lifecycle` CLI for planning, explicitly approving/executing,
 verifying and reconciling fresh synthetic registration and amendment. Versioned
@@ -23,11 +23,12 @@ Git whitespace checks. The reviewed blueprint checksum is unchanged.
 The [lifecycle guide](packages/cardano-registry/README.md#phase-71-lifecycle-acceptance-locally-implemented-live-acceptance-pending)
 contains exact pnpm 12.21.0 commands and recovery constraints.
 
-No Demeter or Ogmios credentials are exported in the implementation environment,
-so unsigned live planning was not run. Next: developer plans/reviews/executes a
-fresh registration, verifies it, then separately plans/reviews/executes and
-verifies amendment. Default, closure, cancellation and concurrent pledge
-acceptance remain later Phase 7 work. Phase 6C remains accepted.
+Phase 7.1 registration and amendment were live verified in the supplied run
+evidence. Phase 7.2 adds pledge and default to that same manifest without
+rewriting earlier plans or hashes. Provider credentials are not exported here,
+so Phase 7.2 live planning was not run. Next, the developer reviews, executes
+and verifies pledge, then separately approves, executes and verifies default.
+Closure, cancellation and concurrent pledge acceptance remain later work.
 
 ## Stage
 
@@ -98,3 +99,11 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 - **27 Nov**: Roles rearranged (P1 = AI + integration lead), `TASKS.md` rewritten into independent tracks with a 3 Dec hand-off, this file added, README Team and Folders tables updated.
 - **24 Nov**: Extraction service added to Compose and proxied through the API; dev container deps moved to Docker volumes; seed script and first real read path (`GET /invoices`); README how-to-run.
 - **22–23 Nov**: Starter projects merged (web, API + shared, extraction service).
+
+## Phase 7.2.1
+
+Demeter pacing, shared cooldown and validated bounded datum caching added.
+Existing pledge submission evidence is preserved; full live verification is
+still pending. See the Cardano package README for configuration, request-count
+comparison and the read-only verification command. No live transaction was
+signed or submitted.

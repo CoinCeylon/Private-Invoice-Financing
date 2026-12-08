@@ -5,7 +5,7 @@
 `preprod:lifecycle` reuses the registry builders, reviewed blueprint, provider,
 Ogmios evaluation, datum/redeemer encoders, minimum-ADA diagnostics, witness
 assembly and authenticated state/history queries. It currently supports a fresh
-registration and one amendment. Default, closure, cancellation and concurrent
+registration, amendment, pledge and default. Closure, cancellation and concurrent
 pledge acceptance remain future phases. Phase 6C is an accepted baseline; its
 protected invoice is explicitly refused by this harness.
 
@@ -43,6 +43,12 @@ pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan amend
 # Separate developer-approved LIVE action, with the amendment's own approval:
 CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute amend --execute --approve-tx <amendment-tx-id> --approve-plan <amendment-plan-hash>
 pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify amend
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan pledge
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute pledge --execute --approve-tx <pledge-tx-id> --approve-plan <pledge-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify pledge
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan default
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute default --execute --approve-tx <default-tx-id> --approve-plan <default-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify default
 pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle status
 ```
 
@@ -64,6 +70,13 @@ assembly checks. Confirmation requires indexed `valid_contract=true`, approved
 body identity, consumed predecessor, one authenticated current successor,
 minimum ADA and actual `registry.listEvents()` history (`registered`, `amended`)
 with transaction/slot/datum and exclusive cursor checks.
+
+Pledge requires the confirmed amended Available v1 record and uses the
+manifest lender identity; supplier and lender sign. It preserves commitment,
+participants and version 1 while setting Pledged/lender. Default requires the
+confirmed pledge and lender signature; it changes only state to Defaulted and
+also preserves version 1. Contractual deadlines and business authorization
+remain integration requirements; this transition does not establish them.
 
 Every manifest operation is locked across reading, validation and writing.
 Updates use fsynced temporary files and atomic replacement; initial creation
@@ -740,3 +753,44 @@ copy its API key to an untracked secret store. New ports can start on the free
 tier; qualifying public projects can follow the
 [free-tier enrollment guidance](https://demeter.run/free-tier). Never place the
 key in a frontend variable, log, exception, manifest, snapshot or tracked file.
+
+## Phase 7.2.1 — Demeter rate limits
+
+The existing weighted scheduler now defaults to 3 units/second (334 ms per
+unit). Configure `DEMETER_REQUEST_UNITS_PER_SECOND` (0.1–5),
+`DEMETER_READ_ATTEMPTS` (1–5, default 3), and `DEMETER_READ_TIMEOUT_MS`
+(1–300000, default 180000). Explicit caller deadlines still apply. Queue
+capacity is 128. Ogmios remains separate; Blockfrost evaluation retains weight
+10. Submission is never retried. Do not resubmit the existing pledge.
+
+A 429 extends a provider-instance-wide cooldown. Retry-After is honored when
+supplied; otherwise delays start at 60 seconds, grow to 120 seconds, and add
+up to five seconds of jitter. Requests stop at their deadline or attempt
+limit. Other processes sharing a port and daily quotas can still cause 429s.
+See https://demeter.run/docs/blockfrost for the port window limits.
+
+Validated datum CBOR is cached by its Plutus data hash, with 256 entries and
+at most 128 in-flight distinct datum requests. Concurrent requests share the
+same validation. Failed or mismatched evidence is not cached. This cache is
+in-process and provider-instance scoped; it stores no inclusion or mutable
+ledger facts. Current UTxOs, protocol parameters, block metadata and history
+remain fresh. Genesis retains its existing validated session deduplication.
+History reconstruction, pagination and exclusive cursor checks are unchanged.
+A failed verification does not persist partial acceptance or alter submission
+evidence. Verification must complete before the operation becomes confirmed.
+
+The mocked repeated-redeemer scenario uses four redeemer-list reads: datum
+requests decrease from four in the previous implementation to one (total GETs
+including genesis: nine to six). This is a component request-count comparison,
+not a measured full live lifecycle benchmark. No persistent cache was added.
+
+To reconcile the submitted pledge, with existing credentials exported:
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+export CARDANO_LIFECYCLE_MANIFEST="$PWD/.cardano-wallets/runs/lifecycle-a57d943345ec4515785d4af267ad99f3.json"
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify pledge
+```
+
+No live verification or submission was run during this implementation.

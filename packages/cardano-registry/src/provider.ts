@@ -1,3 +1,4 @@
+import { cst } from "@meshsdk/core";
 import { RegistryError } from "@invoice-veil/shared";
 import type { Action, Protocol, UTxO } from "@meshsdk/core";
 import type { EvaluatorAdapter, EvaluatorVerification } from "./evaluator.js";
@@ -98,6 +99,11 @@ type BlockfrostInput = BlockfrostOutput & {
 type ProviderOptions = {
   sleep?: (milliseconds: number) => Promise<void>;
   evaluator?: EvaluatorAdapter;
+  now?: () => number;
+  random?: () => number;
+  readTimeoutMs?: number;
+  readAttempts?: number;
+  unitsPerSecond?: number;
 };
 
 type TransportConfig = {
@@ -197,22 +203,54 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
   const { base, authHeader, credential, provider } = config;
   const evaluator = config.evaluator ?? options.evaluator;
   const sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
+  const now = options.now ?? Date.now;
+  const random = options.random ?? Math.random;
+  const readTimeout = options.readTimeoutMs ?? (provider === "demeter" ? 180_000 : 20_000);
+  const attempts = options.readAttempts ?? 3;
+  const units = options.unitsPerSecond ?? 3;
+  if (!Number.isFinite(units) || units < 0.1 || units > 5) throw new RegistryError("provider-unavailable", "Demeter pacing must be between 0.1 and 5 units per second.");
+  const paceMs = provider === "demeter" ? Math.ceil(1000 / units) : config.paceMs;
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 5 || !Number.isFinite(readTimeout) || readTimeout < 1 || readTimeout > 300_000)
+    throw new RegistryError("provider-unavailable", "Invalid bounded provider retry configuration.");
+  const datumCache = new Map<string, unknown>();
+  const pendingDatums = new Map<string, Promise<unknown>>();
+  let queued = 0;
+  let cooldownUntil = 0;
   let nextRequestAt = 0;
   let pacing = Promise.resolve();
   let networkCheck: Promise<void> | undefined;
 
+  function observeRateLimit(response: Response): void {
+    if (provider !== "demeter" || response.status !== 429) return;
+    const retry = response.headers.get("retry-after");
+    const delay = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : retry ? Date.parse(retry) - now() : NaN;
+    cooldownUntil = Math.max(cooldownUntil, now() + (Number.isFinite(delay) ? Math.max(0, delay) : 60_000 + Math.floor(random() * 5_000)));
+  }
+
   async function pace(weight: number, maximumDelay = Number.POSITIVE_INFINITY): Promise<void> {
     if (config.paceMs === 0) return;
+    if (queued >= 128) throw new RegistryError("provider-unavailable", "Provider request queue is full.");
+    queued++;
+    const deadline = now() + maximumDelay;
     const scheduled = pacing.then(async () => {
-      const delay = Math.max(0, nextRequestAt - Date.now());
-      if (delay >= maximumDelay) {
-        throw new RegistryError("provider-unavailable", "The Cardano Preprod provider request timed out.");
+      const delay = Math.max(0, Math.max(nextRequestAt, cooldownUntil) - now());
+      if (now() + delay >= deadline) {
+        throw new RegistryError("provider-unavailable", "The Cardano provider request deadline cannot cover queued pacing/cooldown; rate limits may reflect shared-port or daily quota exhaustion.");
       }
+      const observedCooldown = cooldownUntil;
       if (delay > 0) await sleep(delay);
-      nextRequestAt = Math.max(Date.now(), nextRequestAt) + config.paceMs * weight;
+      // A concurrent response may extend the cooldown while this caller sleeps.
+      let observed = observedCooldown;
+      while (cooldownUntil > observed) {
+        observed = cooldownUntil;
+        const extra = Math.max(0, observed - now());
+        if (now() + extra >= deadline) throw new RegistryError("provider-unavailable", "Rate-limit cooldown exceeds request deadline; shared-port or daily quota may be exhausted.");
+        if (extra) await sleep(extra);
+      }
+      nextRequestAt = Math.max(now(), nextRequestAt) + paceMs * weight;
     });
     pacing = scheduled.catch(() => undefined);
-    await scheduled;
+    try { await scheduled; } finally { queued--; }
   }
 
   async function ensurePreprod(timeoutMs: number): Promise<void> {
@@ -229,22 +267,43 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
     await networkCheck;
   }
 
-  async function request(
-    path: string, body?: object, allowMissing = false, timeoutMs = 20_000, weight = 1, skipNetworkCheck = false,
+  async function request(path: string, body?: object, allowMissing = false, timeoutMs = readTimeout, weight = 1, skipNetworkCheck = false): Promise<unknown> {
+    const hash = /^scripts\/datum\/([0-9a-f]{64})\/cbor$/.exec(path)?.[1];
+    if (!hash || body !== undefined) return transport(path, body, allowMissing, timeoutMs, weight, skipNetworkCheck);
+    if (datumCache.has(hash)) return structuredClone(datumCache.get(hash));
+    let pending = pendingDatums.get(hash);
+    if (!pending) {
+      if (pendingDatums.size >= 128) throw new RegistryError("provider-unavailable", "Datum request queue is full.");
+      pending = transport(path, body, allowMissing, timeoutMs, weight, skipNetworkCheck).then(value => {
+        const data = object(value, "Invalid datum evidence.");
+        try {
+          if (typeof data.cbor !== "string" || String(cst.PlutusData.fromCbor(data.cbor).hash()) !== hash) throw new Error();
+        } catch { throw new RegistryError("provider-unavailable", "Datum evidence hash mismatch."); }
+        if (datumCache.size >= 256) datumCache.delete(datumCache.keys().next().value!);
+        datumCache.set(hash, value);
+        return value;
+      }).finally(() => pendingDatums.delete(hash));
+      pendingDatums.set(hash, pending);
+    }
+    return structuredClone(await pending);
+  }
+
+  async function transport(
+    path: string, body?: object, allowMissing = false, timeoutMs = readTimeout, weight = 1, skipNetworkCheck = false,
   ): Promise<unknown> {
-    const overallDeadline = Date.now() + Math.max(1, timeoutMs);
-    if (!skipNetworkCheck) await ensurePreprod(Math.max(1, overallDeadline - Date.now()));
+    const overallDeadline = now() + Math.max(1, timeoutMs);
+    if (!skipNetworkCheck) await ensurePreprod(Math.max(1, overallDeadline - now()));
     const read = body === undefined;
     const deadline = overallDeadline;
     let status: number | undefined;
     let responseDetail = "";
     let retryAfter = "";
-    for (let attempt = 0; attempt < (read ? 3 : 1); attempt++) {
+    for (let attempt = 0; attempt < (read ? attempts : 1); attempt++) {
       try {
-        const remaining = deadline - Date.now();
+        const remaining = deadline - now();
         if (remaining <= 0) break;
         await pace(weight, remaining);
-        const requestRemaining = deadline - Date.now();
+        const requestRemaining = deadline - now();
         if (requestRemaining <= 0) break;
         const response = await fetch(base + path, {
           method: read ? "GET" : "POST",
@@ -253,6 +312,7 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
           signal: AbortSignal.timeout(Math.max(1, Math.min(20_000, requestRemaining))),
           redirect: "error",
         });
+        observeRateLimit(response);
         if (allowMissing && response.status === 404) return null;
         if (response.ok) {
           try {
@@ -265,18 +325,23 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
         retryAfter = response.headers.get("retry-after") ?? "";
         responseDetail = diagnostic(await response.text().catch(() => ""), credential);
         const transient = response.status === 408 || response.status === 429 || response.status >= 500;
-        if (!transient || attempt === 2) break;
+
         const retry = response.headers.get("retry-after");
         const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : null;
-        const dateDelay = retry && seconds === null ? Date.parse(retry) - Date.now() : Number.NaN;
+        const dateDelay = retry && seconds === null ? Date.parse(retry) - now() : Number.NaN;
         const delay = seconds !== null ? seconds * 1_000 : Number.isFinite(dateDelay) ? Math.max(0, dateDelay) : 100 * 2 ** attempt;
-        const retryRemaining = deadline - Date.now();
+        if (status === 429 && provider === "demeter") {
+          const cooldown = retry ? delay : Math.min(120_000, 60_000 * 2 ** attempt) + Math.floor(random() * 5_000);
+          cooldownUntil = Math.max(cooldownUntil, now() + cooldown);
+        }
+        if (!transient || attempt === attempts - 1 || !read) break;
+        const retryRemaining = deadline - now();
         if (retryRemaining <= 0) break;
-        await sleep(Math.min(2_000, delay, retryRemaining));
+        if (status !== 429 || provider !== "demeter") await sleep(Math.min(delay, retryRemaining));
       } catch (error) {
         if (error instanceof RegistryError) throw error;
-        if (!read || attempt === 2) break;
-        const remaining = deadline - Date.now();
+        if (!read || attempt === attempts - 1) break;
+        const remaining = deadline - now();
         if (remaining <= 0) break;
         await sleep(Math.min(100 * 2 ** attempt, remaining));
       }
@@ -284,10 +349,10 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
     const method = read ? "GET" : "POST";
     const category = status === undefined ? "network" : status === 401 || status === 403 ? "authentication" :
       status === 408 || status === 429 ? "rate-limit" : status >= 500 ? "server" : "http";
-    const suffix = [status === undefined ? "network" : `HTTP ${status}`, `category=${category}`, `attempts=${read ? 3 : 1}`,
+    const suffix = [status === undefined ? "network" : `HTTP ${status}`, `category=${category}`, `attempt-limit=${read ? attempts : 1}`,
       retryAfter ? `retry-after=${diagnostic(retryAfter, credential)}` : "",
       responseDetail ? `detail=${responseDetail}` : ""].filter(Boolean).join(" ");
-    throw new RegistryError("provider-unavailable", `${provider} ${method} ${path} failed (${suffix}).`, responseDetail || undefined);
+    throw new RegistryError("provider-unavailable", `${provider} ${method} ${path} failed (${suffix}).${status === 429 ? " Rate limit persists; shared-port or daily quota may be exhausted." : ""}`, responseDetail || undefined);
   }
 
   function mapEvaluation(value: unknown): Omit<Action, "data">[] {
@@ -355,6 +420,7 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
       const detail = diagnostic(text, credential);
       // HTTP 5xx (including a body that mentions a script) is transport or
       // provider evidence, not proof of a validator result.
+      observeRateLimit(response);
       if (response.status >= 500 || response.status === 408 || response.status === 429 ||
           /scriptexecutionfailure|scriptfailures|plutus(?:v[123])?failure|validatorfailure/.test(text.toLowerCase())) {
         if (response.status < 500 && response.status !== 408 && response.status !== 429 &&
@@ -555,6 +621,7 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
           signal: AbortSignal.timeout(20_000),
           redirect: "error",
         });
+        observeRateLimit(response);
         if (response.ok) {
           let txId: unknown;
           try { txId = await response.json(); }
@@ -643,7 +710,7 @@ export function demeterProvider(apiKey: string, options: ProviderOptions = {}): 
     authHeader: "project_id",
     credential: requireCredential(apiKey, "Demeter"),
     provider: "demeter",
-    paceMs: 200,
+    paceMs: 334,
     verifyPreprod: true,
   }, options);
 }
@@ -662,12 +729,17 @@ export function providerFromEnvironment(
     ? ogmiosEvaluator(environment.OGMIOS_URL ?? "", environment.OGMIOS_API_KEY ?? "", options)
     : undefined;
   if (environment.CARDANO_PROVIDER === "demeter") {
+    options = { ...options,
+      ...(environment.DEMETER_REQUEST_UNITS_PER_SECOND ? { unitsPerSecond: Number(environment.DEMETER_REQUEST_UNITS_PER_SECOND) } : {}),
+      ...(environment.DEMETER_READ_TIMEOUT_MS ? { readTimeoutMs: Number(environment.DEMETER_READ_TIMEOUT_MS) } : {}),
+      ...(environment.DEMETER_READ_ATTEMPTS ? { readAttempts: Number(environment.DEMETER_READ_ATTEMPTS) } : {}),
+    };
     return compatibleProvider({
       base: demeterBaseUrl(environment.DEMETER_BASE_URL),
       authHeader: "project_id",
       credential: requireCredential(environment.DEMETER_API_KEY ?? "", "Demeter"),
       provider: "demeter",
-      paceMs: 200,
+      paceMs: 334,
       verifyPreprod: true,
       evaluator,
     }, options);

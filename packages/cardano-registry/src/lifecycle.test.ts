@@ -26,9 +26,12 @@ async function fixture() {
   ].map(words => createDemoSigner(words)));
   const run = newLifecycle(script, "checksum", "demeter", {
     buyer: signers[0].keyHash, supplier: signers[1].keyHash, lender: signers[2].keyHash });
-  const funds: UTxO[] = [30000000, 5000000].map((quantity, index) => ({
-    input: { txHash: String(index + 1).padStart(64, "0"), outputIndex: 0 },
-    output: { address: signers[0].address, amount: [{ unit: "lovelace", quantity: String(quantity) }] } }));
+  let fundsIndex = 0;
+  const funds: UTxO[] = signers.flatMap(signer => [30000000, 5000000, 30000000, 5000000].map(quantity => {
+    const index = fundsIndex++;
+    return { input: { txHash: String(index + 1).padStart(64, "0"), outputIndex: 0 },
+      output: { address: signer.address, amount: [{ unit: "lovelace", quantity: String(quantity) }] } };
+  }));
   let source: UTxO | undefined;
   let stale = false, posts = 0;
   const provider: RegistryProvider = {
@@ -44,7 +47,7 @@ async function fixture() {
   const context = { script, checksum: "checksum", providerName: "demeter", provider, registry: createRegistry(script, provider) };
   const events: Awaited<ReturnType<typeof context.registry.listEvents>> = [];
   return { run, context, signers, funds, posts: () => posts, stale: () => { stale = true; },
-    confirm: (operation: "register" | "amend") => {
+    confirm: (operation: "register" | "amend" | "pledge" | "default") => {
       const plan = run.operations[operation]!;
       const outputs = cst.deserializeTx(plan.tx.cbor).body().outputs().map((output, outputIndex) => {
         const decoded = decodeCstOutput(output, DEFAULT_PROTOCOL_PARAMETERS.coinsPerUtxoSize);
@@ -54,12 +57,12 @@ async function fixture() {
       });
       const inputs = [...funds, ...(source ? [source] : [])].map(row => ({ ...row, collateral: false, reference: false }));
       source = outputs.find(row => row.output.address === script.address)!;
-      const slot = operation === "register" ? 10 : 20;
+      const slot = ["register", "amend", "pledge", "default"].indexOf(operation) * 10 + 10;
       provider.fetchTransaction = async () => ({ txHash: plan.tx.txId, slot, validContract: true,
         txIndex: 0, blockHeight: slot, blockTime: slot, blockHash: "99".repeat(32) });
       provider.fetchTransactionIO = async () => ({ hash: plan.tx.txId, inputs, outputs });
       provider.fetchTransactionCbor = async () => plan.tx.cbor;
-      events.push({ kind: operation === "register" ? "registered" : "amended", invoiceKey: run.invoiceKey,
+      events.push({ kind: ({ register: "registered", amend: "amended", pledge: "pledged", default: "defaulted" } as const)[operation], invoiceKey: run.invoiceKey,
         txId: plan.tx.txId, slot, blockTime: new Date(slot * 1000).toISOString(),
         entry: { ...lifecycleDatum(run, operation), utxoRef: plan.tx.txId + "#0" } });
       context.registry.listEvents = async (after = -1) => events.filter(event => event.slot > after);
@@ -82,6 +85,26 @@ test("lifecycle registration and Available amendment plans evaluate without subm
   assert.deepEqual(f.run.operations.amend!.tx.requiredSigners, [f.run.signers.buyer, f.run.signers.supplier]);
   assert.equal((await verifyLifecycle(f.context, f.run, "amend")).confirmed, false);
   assert.equal(f.posts(), 0);
+});
+
+test("pledge and default extend confirmed amended run with frozen version semantics", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register"); f.confirm("register");
+  await verifyLifecycle(f.context, f.run, "register");
+  await planLifecycle(f.context, f.run, "amend"); f.confirm("amend");
+  await verifyLifecycle(f.context, f.run, "amend");
+  const amendedCommitment = f.run.updatedCommitment;
+  await planLifecycle(f.context, f.run, "pledge");
+  assert.deepEqual(f.run.operations.pledge!.tx.requiredSigners, [f.run.signers.supplier, f.run.signers.lender]);
+  const pledgeDatum = cst.deserializeTx(f.run.operations.pledge!.tx.cbor).body().outputs().find(o => o.toCore().address === script.address)!;
+  assert.equal(pledgeDatum.datum()!.asInlineData()!.toCbor().toString(), encodeDatum({ ...lifecycleDatum(f.run, "pledge") }));
+  assert.equal(lifecycleDatum(f.run, "pledge").version, 1, "pledge preserves version");
+  assert.equal(lifecycleDatum(f.run, "pledge").commitment, amendedCommitment);
+  f.confirm("pledge"); await verifyLifecycle(f.context, f.run, "pledge");
+  await planLifecycle(f.context, f.run, "default");
+  assert.deepEqual(f.run.operations.default!.tx.requiredSigners, [f.run.signers.lender]);
+  assert.equal(lifecycleDatum(f.run, "default").version, 1, "default preserves version");
+  assert.equal(lifecycleDatum(f.run, "default").state, "Defaulted");
 });
 
 test("confirmed lifecycle checks provider IO, successor and exclusive historical cursor", async () => {
