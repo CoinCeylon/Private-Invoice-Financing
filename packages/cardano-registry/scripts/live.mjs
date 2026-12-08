@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { runLifecycle } from "./lifecycle.mjs";
 import { chmod, mkdir, readdir, readFile, rmdir, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -1141,6 +1142,7 @@ async function smoke() {
 
 
 const commands = {
+  lifecycle: () => runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity, loadMnemonics, signersFrom }),
   setup,
   readiness,
   "verify-provider": verifyProvider,
@@ -1156,7 +1158,7 @@ const commands = {
 const command = process.argv[2];
 
 if (!Object.hasOwn(commands, command)) {
-  stop("Usage: live.mjs <setup|readiness|verify-provider|evaluate-provider|diagnose-pledge|recover-pledge|verify-pledge|prepare|distribute|smoke>");
+  stop("Usage: live.mjs <lifecycle|setup|readiness|verify-provider|evaluate-provider|diagnose-pledge|recover-pledge|verify-pledge|prepare|distribute|smoke>");
 }
 
 await commands[command]();

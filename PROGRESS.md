@@ -3,7 +3,31 @@
 Where the project stands right now. `TASKS.md` is the plan; this file is the state.
 **Update it at the end of every work session** (what changed, what is next, what is blocked).
 
-Last updated: **5 Dec 2026**
+Last updated: **8 Dec 2026**
+
+## P3 Phase 7.1 — lifecycle harness implemented; live acceptance pending
+
+Added one `preprod:lifecycle` CLI for planning, explicitly approving/executing,
+verifying and reconciling fresh synthetic registration and amendment. Versioned
+ignored manifests retain exact plans, public context, current state, confirmations
+and attempt history. Atomic file updates, exclusive locks, current-ledger checks,
+verified witness assembly and durable pre-POST intent prevent accidental retries
+of ambiguous attempts. Existing builders/providers/encoders/history are reused;
+contracts, frozen interfaces, Phase 6C invoice/evidence and existing wallets are
+preserved. No live transaction was signed or submitted.
+
+Local validation: Cardano 86/86 tests (78 baseline plus 8 lifecycle tests), API
+10/10, frontend 12/12; typecheck/build, shared/API/frontend builds and frontend
+lint pass. Aiken format/check/build pass (67/67 checks), as do CLI syntax and
+Git whitespace checks. The reviewed blueprint checksum is unchanged.
+The [lifecycle guide](packages/cardano-registry/README.md#phase-71-lifecycle-acceptance-locally-implemented-live-acceptance-pending)
+contains exact pnpm 12.21.0 commands and recovery constraints.
+
+No Demeter or Ogmios credentials are exported in the implementation environment,
+so unsigned live planning was not run. Next: developer plans/reviews/executes a
+fresh registration, verifies it, then separately plans/reviews/executes and
+verifies amendment. Default, closure, cancellation and concurrent pledge
+acceptance remain later Phase 7 work. Phase 6C remains accepted.
 
 ## Stage
 

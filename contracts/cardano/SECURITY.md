@@ -1,5 +1,28 @@
 # P3 Phase 3 internal security review
 
+## Phase 7.1 lifecycle harness acceptance — 8 December 2026
+
+The internal lifecycle harness adds fresh synthetic registration/amendment
+acceptance without changing contracts, provider architecture or frozen public
+interfaces. See the [command and reconciliation guide](../../packages/cardano-registry/README.md#phase-71-lifecycle-acceptance-locally-implemented-live-acceptance-pending).
+Plan approval binds operation, public identities, invoice/commitments,
+predecessor, protocol fingerprint and unsigned body. Execution revalidates
+current UTxOs and Ogmios evaluation, verifies final witnesses/fees, and persists
+submission intent before one POST. Atomic manifest updates and exclusive run
+locks prevent simultaneous execution. Ambiguous outcomes cannot automatically
+retry or replan; local files remain trusted operator evidence, not an adversarial
+tamper-proof authorization service. Read-only confirmation uses actual chain
+IO/current state/history, including the exclusive slot cursor.
+
+The Phase 6C invoice is denied explicitly. Original smoke/recovery evidence,
+wallet credentials and environment configuration remain untouched. Synthetic
+keys and commitments do not prove business uniqueness or P4 proof validity.
+Existing Aiken state/signature/identity/version/token negative coverage is reused;
+new harness tests cover approvals, stale inputs, minimum ADA, locks and ambiguous
+submission reconciliation. Live Phase 7.1 acceptance is still pending developer
+execution. No live transaction was signed or submitted during implementation.
+The reviewed validator and blueprint identities remain unchanged.
+
 Reviewed the registry against the frozen [interfaces](../../docs/interfaces.md)
 sections 2, 3, 8 and 10. The review traced mint and spend authorization from the
 ledger-provided purpose and signatories to the policy, token, consumed output and

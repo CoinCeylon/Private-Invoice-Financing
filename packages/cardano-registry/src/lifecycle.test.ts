@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DEFAULT_PROTOCOL_PARAMETERS, DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST, cst } from "@meshsdk/core";
+import type { IFetcher, UTxO } from "@meshsdk/core";
+import { createDemoSigner } from "./index.js";
+import { createRegistry } from "./registry.js";
+import { loadBlueprint } from "./blueprint.js";
+import { encodeDatum } from "./encoding.js";
+import { decodeCstOutput } from "./ledgerDiagnostics.js";
+import type { RegistryProvider } from "./provider.js";
+import { newLifecycle, planLifecycle, executeLifecycle, verifyLifecycle, authorizeLifecycle,
+  validateRun, PROTECTED_INVOICE, lifecycleDatum, atomicLifecycleWrite, withLifecycleLock,
+  lifecycleFile, validateLifecycleTx } from "./lifecycle.js";
+
+const script = loadBlueprint();
+async function fixture() {
+  // Public BIP-39 test vectors only. No local wallet files or live providers.
+  const signers = await Promise.all([
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+  ].map(words => createDemoSigner(words)));
+  const run = newLifecycle(script, "checksum", "demeter", {
+    buyer: signers[0].keyHash, supplier: signers[1].keyHash, lender: signers[2].keyHash });
+  const funds: UTxO[] = [30000000, 5000000].map((quantity, index) => ({
+    input: { txHash: String(index + 1).padStart(64, "0"), outputIndex: 0 },
+    output: { address: signers[0].address, amount: [{ unit: "lovelace", quantity: String(quantity) }] } }));
+  let source: UTxO | undefined;
+  let stale = false, posts = 0;
+  const provider: RegistryProvider = {
+    evaluatorName: "ogmios",
+    fetchAddressUTxOs: async address => stale ? [] : [...funds, ...(source ? [source] : [])].filter(row => row.output.address === address),
+    fetchUTxOs: async (hash, index) => [...funds, ...(source ? [source] : [])].filter(row => row.input.txHash === hash && row.input.outputIndex === index),
+    parameters: async () => ({ protocol: DEFAULT_PROTOCOL_PARAMETERS,
+      costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST] }),
+    evaluate: async (cbor, inputs) => new cst.OfflineEvaluatorScalus({ fetchUTxOs: async () => [] } as unknown as IFetcher, "preprod").evaluateTx(cbor, inputs),
+    fetchTransaction: async () => null,
+    submitTx: async () => { posts++; throw new Error("ambiguous transport outcome"); },
+  };
+  const context = { script, checksum: "checksum", providerName: "demeter", provider, registry: createRegistry(script, provider) };
+  const events: Awaited<ReturnType<typeof context.registry.listEvents>> = [];
+  return { run, context, signers, funds, posts: () => posts, stale: () => { stale = true; },
+    confirm: (operation: "register" | "amend") => {
+      const plan = run.operations[operation]!;
+      const outputs = cst.deserializeTx(plan.tx.cbor).body().outputs().map((output, outputIndex) => {
+        const decoded = decodeCstOutput(output, DEFAULT_PROTOCOL_PARAMETERS.coinsPerUtxoSize);
+        return { input: { txHash: plan.tx.txId, outputIndex }, output: { address: decoded.address,
+          amount: decoded.assets.map(({ unit, quantity }) => ({ unit, quantity })), plutusData: decoded.inlineDatum },
+          collateral: false, reference: false };
+      });
+      const inputs = [...funds, ...(source ? [source] : [])].map(row => ({ ...row, collateral: false, reference: false }));
+      source = outputs.find(row => row.output.address === script.address)!;
+      const slot = operation === "register" ? 10 : 20;
+      provider.fetchTransaction = async () => ({ txHash: plan.tx.txId, slot, validContract: true,
+        txIndex: 0, blockHeight: slot, blockTime: slot, blockHash: "99".repeat(32) });
+      provider.fetchTransactionIO = async () => ({ hash: plan.tx.txId, inputs, outputs });
+      provider.fetchTransactionCbor = async () => plan.tx.cbor;
+      events.push({ kind: operation === "register" ? "registered" : "amended", invoiceKey: run.invoiceKey,
+        txId: plan.tx.txId, slot, blockTime: new Date(slot * 1000).toISOString(),
+        entry: { ...lifecycleDatum(run, operation), utxoRef: plan.tx.txId + "#0" } });
+      context.registry.listEvents = async (after = -1) => events.filter(event => event.slot > after);
+    },
+    registered: () => {
+      const ref = run.operations.register!.tx.txId;
+      source = { input: { txHash: ref, outputIndex: 0 }, output: { address: script.address,
+        amount: [{ unit: "lovelace", quantity: "3000000" }, { unit: script.policyId + run.invoiceKey, quantity: "1" }],
+        plutusData: encodeDatum(lifecycleDatum(run, "register")) } };
+      run.operations.register!.status = "confirmed";
+      run.verification.register = { slot: 1, utxoRef: ref + "#0", events: ["registered"] };
+    } };
+}
+
+test("lifecycle registration and Available amendment plans evaluate without submitting", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register");
+  f.registered();
+  await planLifecycle(f.context, f.run, "amend");
+  assert.deepEqual(f.run.operations.amend!.tx.requiredSigners, [f.run.signers.buyer, f.run.signers.supplier]);
+  assert.equal((await verifyLifecycle(f.context, f.run, "amend")).confirmed, false);
+  assert.equal(f.posts(), 0);
+});
+
+test("confirmed lifecycle checks provider IO, successor and exclusive historical cursor", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register");
+  f.confirm("register");
+  assert.equal((await verifyLifecycle(f.context, f.run, "register")).confirmed, true);
+  await planLifecycle(f.context, f.run, "amend");
+  f.confirm("amend");
+  assert.equal((await verifyLifecycle(f.context, f.run, "amend")).confirmed, true);
+  assert.deepEqual(f.run.verification.amend!.events, ["registered", "amended"]);
+  assert.equal(f.run.expected.version, 1);
+  f.context.registry.listEvents = async () => [];
+  await assert.rejects(verifyLifecycle(f.context, f.run, "amend"), /history/);
+  assert.equal(f.posts(), 0);
+});
+
+test("lifecycle refuses outputs below the current minimum ADA", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register");
+  const parameters = await f.context.provider.parameters();
+  assert.throws(() => validateLifecycleTx(f.run, f.run.operations.register!, script, f.funds,
+    { ...parameters, protocol: { ...parameters.protocol, coinsPerUtxoSize: 1000000 } }), /minimum ADA/);
+});
+
+test("lifecycle approvals bind operation, exact body, plan and explicit live opt-in", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register");
+  const p = f.run.operations.register!;
+  for (const args of [["false", true, p.tx.txId, p.planHash], ["true", false, p.tx.txId, p.planHash],
+    ["true", true, "00".repeat(32), p.planHash], ["true", true, p.tx.txId, "00".repeat(32)]] as const)
+    assert.throws(() => authorizeLifecycle(f.run, "register", args[0], args[1], args[2], args[3]));
+  assert.throws(() => authorizeLifecycle(f.run, "amend", "true", true, p.tx.txId, p.planHash));
+  f.run.updatedCommitment = "00".repeat(32);
+  assert.throws(() => authorizeLifecycle(f.run, "register", "true", true, p.tx.txId, p.planHash));
+});
+
+test("stale lifecycle inputs fail before signing", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register");
+  const p = f.run.operations.register!;
+  f.stale();
+  await assert.rejects(executeLifecycle(f.context, f.run, "register", { live: "true", execute: true, txId: p.tx.txId, hash: p.planHash },
+    async () => { assert.fail("must not sign"); }, async () => {}), /stale/);
+  assert.equal(f.posts(), 0);
+});
+
+test("durable intent precedes one POST; ambiguous reconciliation never retries", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register");
+  const p = f.run.operations.register!, writes: string[] = [];
+  const approval = { live: "true", execute: true, txId: p.tx.txId, hash: p.planHash };
+  await executeLifecycle(f.context, f.run, "register", approval, async () => f.signers, async () => {
+    if (p.status === "intent") assert.equal(f.posts(), 0);
+    writes.push(p.status);
+  });
+  assert.deepEqual(writes, ["intent", "ambiguous"]);
+  await verifyLifecycle(f.context, f.run, "register");
+  await assert.rejects(executeLifecycle(f.context, f.run, "register", approval, async () => f.signers, async () => {}));
+  await assert.rejects(planLifecycle(f.context, f.run, "register"));
+  assert.equal(f.posts(), 1);
+});
+
+test("protected Phase 6C invoice is refused", async () => {
+  const f = await fixture(); f.run.invoiceKey = PROTECTED_INVOICE;
+  assert.throws(() => validateRun(f.run, script, "checksum", "demeter"), /protected/);
+  await assert.rejects(planLifecycle(f.context, f.run, "register"));
+  assert.equal(f.posts(), 0);
+});
+
+test("atomic lifecycle creation preserves existing files and concurrent lock excludes execution", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "lifecycle-test-"));
+  try {
+    const file = await lifecycleFile(dir);
+    const f = await fixture();
+    await atomicLifecycleWrite(file, f.run, true);
+    const original = await readFile(file, "utf8");
+    await assert.rejects(atomicLifecycleWrite(file, f.run, true), { code: "EEXIST" });
+    assert.equal(await readFile(file, "utf8"), original);
+    await withLifecycleLock(file, async () => {
+      await assert.rejects(withLifecycleLock(file, async () => assert.fail("concurrent execution")), { code: "EEXIST" });
+    });
+    await assert.rejects(lifecycleFile(dir, path.join(dir, "old-smoke.json")));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

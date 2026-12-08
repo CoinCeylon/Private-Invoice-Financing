@@ -1,5 +1,94 @@
 # Cardano registry transactions and authenticated reads
 
+## Phase 7.1 lifecycle acceptance (locally implemented; live acceptance pending)
+
+`preprod:lifecycle` reuses the registry builders, reviewed blueprint, provider,
+Ogmios evaluation, datum/redeemer encoders, minimum-ADA diagnostics, witness
+assembly and authenticated state/history queries. It currently supports a fresh
+registration and one amendment. Default, closure, cancellation and concurrent
+pledge acceptance remain future phases. Phase 6C is an accepted baseline; its
+protected invoice is explicitly refused by this harness.
+
+The version-1 `kind: lifecycle` manifest lives at an exclusively created
+`.cardano-wallets/runs/lifecycle-*.json` path. It retains a random run ID, Preprod
+network/provider, reviewed script address/hash/blueprint checksum, one invoice
+key, two distinct opaque 32-byte synthetic commitments, public role hashes,
+expected state/version/current UTxO, per-operation unsigned CBOR/transaction ID,
+parameter fingerprint/plan hash, predecessor, status/attempt history,
+superseded unexecuted plans, confirmation slots and verification results.
+It contains no wallet secrets. Synthetic commitments are test data, not P4
+production commitments or proof evidence. The fresh-key existence query does
+not establish global invoice uniqueness.
+
+Run the commands below from the repository root, with the existing Demeter and
+Ogmios credentials already exported. Root `.env` is **not automatically loaded**;
+do not source an empty `.env` placeholder over a shell-held credential. These
+commands were checked with pnpm **12.21.0**; no `--` separator is needed.
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+unset CARDANO_LIFECYCLE_MANIFEST
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan register
+
+# Retain the exact path printed above; review its unsigned plan and public context.
+export CARDANO_LIFECYCLE_MANIFEST="$PWD/.cardano-wallets/runs/lifecycle-<printed-id>.json"
+
+# Separate developer-approved LIVE action, after reviewing the registration plan:
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute register --execute --approve-tx <registration-tx-id> --approve-plan <registration-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify register
+
+# Only after registration verification succeeds:
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan amend
+# Separate developer-approved LIVE action, with the amendment's own approval:
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute amend --execute --approve-tx <amendment-tx-id> --approve-plan <amendment-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify amend
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle status
+```
+
+Replace angle-bracket placeholders before running. `status` reconciles the most
+advanced planned operation; it and `verify` may update local confirmation
+evidence but cannot submit. Initial planning reads the existing demo wallets
+only to derive public identities; subsequent planning and verification use the
+manifest. Execution loads signers only after approvals and current-ledger checks.
+
+Registration acceptance requires Available/version 0, no lender, the original
+commitment, exact invoice NFT mint, buyer authorization, current funding and
+collateral, balanced value, minimum ADA, fee/size/budget checks and genuine
+Ogmios evaluation of the exact body. Amendment requires the authenticated,
+confirmed registration UTxO, buyer plus supplier, Available/version 1, the
+replacement commitment, unchanged identities/no lender, no mint/burn and
+preserved assets. It reuses the existing builder's minimum-ADA correction.
+Final signed fees, signatures, body identity and size use existing witness
+assembly checks. Confirmation requires indexed `valid_contract=true`, approved
+body identity, consumed predecessor, one authenticated current successor,
+minimum ADA and actual `registry.listEvents()` history (`registered`, `amended`)
+with transaction/slot/datum and exclusive cursor checks.
+
+Every manifest operation is locked across reading, validation and writing.
+Updates use fsynced temporary files and atomic replacement; initial creation
+refuses existing files. Approval binds operation, run, commitments, identities,
+predecessor, protocol parameters and exact unsigned transaction. A stale
+**unattempted** plan may be regenerated with `plan register` or `plan amend`
+while retaining the manifest; review the new hash/ID. Execution never rebuilds.
+Durable `intent` is written before the single submission POST. `intent`,
+`submitted`, `ambiguous` and `confirmed` operations cannot execute or replan.
+After a timeout, use `status`/`verify` on the same run. A missing transaction is
+not permission to retry. A crash may leave a `.lock`: preserve it and the run
+until the process and exact transaction have been investigated; there is no
+automatic unlock or recovery/resubmission command. Do not copy, edit or delete
+attempted manifests to bypass this guard. Separate runs sharing a wallet may
+select the same funds; execute sequentially and regenerate stale unattempted plans.
+
+Offline acceptance reuses Aiken's transition matrix, signer omission, field
+mutation and token tests, plus existing Scalus builder/signing/history tests.
+`lifecycle.test.ts` exercises read-only planning, confirmation/cursor checks,
+current minimum ADA, exact approval binding, stale inputs before signing,
+durable intent/ambiguous no-retry behavior, file locking and protected-invoice
+rejection. Its Ogmios-labelled provider is an offline Scalus fixture, not live
+Ogmios evidence. Live registration planning and both live confirmations remain
+developer-controlled; no live transaction was signed or submitted during implementation.
+
 The package implements the frozen `CardanoRegistry` transaction methods on
 Cardano Preprod using the reviewed Aiken Plutus V3 script and Mesh 1.9.1.
 `createCardanoRegistry` is the public factory. All transaction builders and the

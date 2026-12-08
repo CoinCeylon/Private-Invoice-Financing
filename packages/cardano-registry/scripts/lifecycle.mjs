@@ -1,0 +1,58 @@
+import { providerFromEnvironment } from "../dist/provider.js";
+import { createRegistry } from "../dist/registry.js";
+import { newLifecycle, lifecycleFile, readLifecycle, withLifecycleLock, atomicLifecycleWrite,
+  validateRun, planLifecycle, executeLifecycle, verifyLifecycle } from "../dist/lifecycle.js";
+
+export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity, loadMnemonics, signersFrom }) {
+  const [action, ...args] = process.argv.slice(3);
+  const operation = action === "status" ? undefined : args.shift();
+  if (!["plan", "execute", "verify", "status"].includes(action) ||
+      action !== "status" && !["register", "amend"].includes(operation)) {
+    throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend>, or lifecycle status");
+  }
+  const approval = { live: process.env.CARDANO_LIVE_TEST, execute: false };
+  const seen = new Set();
+  while (args.length) {
+    const flag = args.shift();
+    if (action !== "execute" || seen.has(flag)) throw new Error("Unexpected or repeated argument.");
+    seen.add(flag);
+    if (flag === "--execute") approval.execute = true;
+    else if (["--approve-tx", "--approve-plan"].includes(flag) && /^[0-9a-f]{64}$/.test(args[0] ?? "")) {
+      approval[flag === "--approve-tx" ? "txId" : "hash"] = args.shift();
+    } else throw new Error("Invalid execution approval argument.");
+  }
+  requirePreprod(action === "execute");
+  const { script, checksum } = await blueprintIdentity();
+  const provider = providerFromEnvironment(process.env);
+  const context = { script, checksum, providerName: process.env.CARDANO_PROVIDER ?? "blockfrost",
+    provider, registry: createRegistry(script, provider) };
+  const configured = process.env.CARDANO_LIFECYCLE_MANIFEST;
+  const fresh = action === "plan" && operation === "register" && !configured;
+  if (!fresh && !configured) throw new Error("Set CARDANO_LIFECYCLE_MANIFEST to this lifecycle run's absolute path.");
+  const file = await lifecycleFile(RUN_DIR, configured);
+  await withLifecycleLock(file, async () => {
+    let run;
+    if (fresh) {
+      const signers = await signersFrom(await loadMnemonics());
+      run = newLifecycle(script, checksum, context.providerName,
+        Object.fromEntries(Object.entries(signers).map(([role, signer]) => [role, signer.keyHash])));
+    } else run = await readLifecycle(file);
+    validateRun(run, script, checksum, context.providerName);
+    const persist = () => atomicLifecycleWrite(file, run);
+    let result;
+    if (action === "plan") {
+      result = await planLifecycle(context, run, operation);
+      await atomicLifecycleWrite(file, run, fresh);
+    } else if (action === "execute") {
+      result = await executeLifecycle(context, run, operation, approval,
+        async () => Object.values(await signersFrom(await loadMnemonics())), persist);
+    } else {
+      const selected = operation ?? (run.operations.amend ? "amend" : "register");
+      result = await verifyLifecycle(context, run, selected);
+      if (result.confirmed) await persist();
+    }
+    console.log(JSON.stringify({ manifest: file, runId: run.runId, invoiceKey: run.invoiceKey,
+      expected: run.expected, operations: Object.fromEntries(Object.entries(run.operations).map(([op, plan]) =>
+        [op, { txId: plan.tx.txId, planHash: plan.planHash, status: plan.status, slot: plan.slot }])), result }, null, 2));
+  });
+}
