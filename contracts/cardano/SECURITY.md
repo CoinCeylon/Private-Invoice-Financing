@@ -419,3 +419,18 @@ Existing pledge submission evidence is preserved; full live verification is
 still pending. See the Cardano package README for configuration, request-count
 comparison and the read-only verification command. No live transaction was
 signed or submitted.
+
+## Phase 7.3 local closure review
+
+The existing Close builder is now accepted by the lifecycle harness after a
+confirmed Pledged or Defaulted output. It requires the recorded lender signer,
+keeps the current commitment, identities, version and registry token, and leaves
+a Closed terminal output. The reviewed Aiken
+`terminal_state_cannot_transition` test exercises validator rejection of
+spending Closed; `audit_exact_spending_state_matrix` covers the state/action
+matrix, including Amend, Pledge, MarkDefaulted, Cancel and repeated Close from
+Closed. These are validator tests, separate from the CLI predecessor guard.
+Local harness tests cover both permitted predecessor paths, exact approved
+body checks, historical event continuity and unresolved-operation guards.
+Financial settlement remains an external integration requirement. Live closure
+acceptance for both scenarios remains pending.

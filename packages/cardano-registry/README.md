@@ -794,3 +794,61 @@ pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify pledge
 ```
 
 No live verification or submission was run during this implementation.
+
+## Phase 7.3 closure acceptance
+
+The same lifecycle CLI now supports `close` after a confirmed Pledged or
+Defaulted predecessor. It uses the existing `registry.close` builder and
+lender-only authorization, preserves the actual current commitment and version,
+and retains the singleton registry token in a terminal Closed output. An
+unresolved amendment blocks pledge; an unresolved default blocks direct closure.
+The verified historical sequence depends on the chosen run, and actual chain
+history is reconstructed before local confirmation is recorded. The reviewed
+validator rejects every attempt to spend Closed (Aiken
+`terminal_state_cannot_transition` and `audit_exact_spending_state_matrix`).
+Closure records registry state; financial settlement and repayment evidence
+remain P2/P4 integration requirements. Neither live scenario was executed here.
+
+For Scenario A, use the existing confirmed Defaulted run. Export existing
+Demeter and Ogmios credentials before these commands; root `.env` is not loaded
+automatically. Review the plan's exact ID and hash before the separate
+execution action:
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+export CARDANO_LIFECYCLE_MANIFEST="$PWD/.cardano-wallets/runs/lifecycle-a57d943345ec4515785d4af267ad99f3.json"
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan close
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute close --execute --approve-tx <reviewed-close-tx-id> --approve-plan <reviewed-close-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify close
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle status
+```
+
+For Scenario B, wait until Scenario A is reconciled. Clear the manifest variable
+so `plan register` creates a new, independent `lifecycle-*.json` file. Record
+the printed path and use it for every subsequent command. The existing funded
+buyer, supplier and lender wallets are reused; no new wallet setup is needed:
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+unset CARDANO_LIFECYCLE_MANIFEST
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan register
+export CARDANO_LIFECYCLE_MANIFEST="$PWD/.cardano-wallets/runs/lifecycle-<printed-id>.json"
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute register --execute --approve-tx <reviewed-register-tx-id> --approve-plan <reviewed-register-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify register
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan pledge
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute pledge --execute --approve-tx <reviewed-pledge-tx-id> --approve-plan <reviewed-pledge-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify pledge
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan close
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute close --execute --approve-tx <reviewed-close-tx-id> --approve-plan <reviewed-close-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify close
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle status
+```
+
+Each execution needs its own reviewed transaction ID and plan hash. Do not
+retry `intent`, `submitted`, `ambiguous` or `confirmed` operations. Use read-only
+verification/status to reconcile the same approved transaction. Scenario B
+expects registered → pledged → closed, with version 0 throughout; Scenario A
+expects registered → amended → pledged → defaulted → closed, with version 1
+at closure. Local tests cover both paths; live acceptance remains pending.

@@ -7,8 +7,8 @@ export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity,
   const [action, ...args] = process.argv.slice(3);
   const operation = action === "status" ? undefined : args.shift();
   if (!["plan", "execute", "verify", "status"].includes(action) ||
-      action !== "status" && !["register", "amend", "pledge", "default"].includes(operation)) {
-    throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend|pledge|default>, or lifecycle status");
+      action !== "status" && !["register", "amend", "pledge", "default", "close"].includes(operation)) {
+    throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend|pledge|default|close>, or lifecycle status");
   }
   const approval = { live: process.env.CARDANO_LIVE_TEST, execute: false };
   const seen = new Set();

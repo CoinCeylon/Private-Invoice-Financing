@@ -47,7 +47,7 @@ async function fixture() {
   const context = { script, checksum: "checksum", providerName: "demeter", provider, registry: createRegistry(script, provider) };
   const events: Awaited<ReturnType<typeof context.registry.listEvents>> = [];
   return { run, context, signers, funds, posts: () => posts, stale: () => { stale = true; },
-    confirm: (operation: "register" | "amend" | "pledge" | "default") => {
+    confirm: (operation: "register" | "amend" | "pledge" | "default" | "close") => {
       const plan = run.operations[operation]!;
       const outputs = cst.deserializeTx(plan.tx.cbor).body().outputs().map((output, outputIndex) => {
         const decoded = decodeCstOutput(output, DEFAULT_PROTOCOL_PARAMETERS.coinsPerUtxoSize);
@@ -57,12 +57,12 @@ async function fixture() {
       });
       const inputs = [...funds, ...(source ? [source] : [])].map(row => ({ ...row, collateral: false, reference: false }));
       source = outputs.find(row => row.output.address === script.address)!;
-      const slot = ["register", "amend", "pledge", "default"].indexOf(operation) * 10 + 10;
+      const slot = ["register", "amend", "pledge", "default", "close"].indexOf(operation) * 10 + 10;
       provider.fetchTransaction = async () => ({ txHash: plan.tx.txId, slot, validContract: true,
         txIndex: 0, blockHeight: slot, blockTime: slot, blockHash: "99".repeat(32) });
       provider.fetchTransactionIO = async () => ({ hash: plan.tx.txId, inputs, outputs });
       provider.fetchTransactionCbor = async () => plan.tx.cbor;
-      events.push({ kind: ({ register: "registered", amend: "amended", pledge: "pledged", default: "defaulted" } as const)[operation], invoiceKey: run.invoiceKey,
+      events.push({ kind: ({ register: "registered", amend: "amended", pledge: "pledged", default: "defaulted", close: "closed" } as const)[operation], invoiceKey: run.invoiceKey,
         txId: plan.tx.txId, slot, blockTime: new Date(slot * 1000).toISOString(),
         entry: { ...lifecycleDatum(run, operation), utxoRef: plan.tx.txId + "#0" } });
       context.registry.listEvents = async (after = -1) => events.filter(event => event.slot > after);
@@ -189,4 +189,52 @@ test("atomic lifecycle creation preserves existing files and concurrent lock exc
     });
     await assert.rejects(lifecycleFile(dir, path.join(dir, "old-smoke.json")));
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+
+test("amended Defaulted v1 closes with verified five-event history", async () => {
+  const f = await fixture();
+  for (const op of ["register", "amend", "pledge", "default"] as const) {
+    await planLifecycle(f.context, f.run, op); f.confirm(op); await verifyLifecycle(f.context, f.run, op);
+  }
+  const priorHash = f.run.operations.register!.planHash;
+  await planLifecycle(f.context, f.run, "close");
+  assert.equal(f.run.operations.register!.planHash, priorHash);
+  assert.deepEqual(f.run.operations.close!.tx.requiredSigners, [f.run.signers.lender]);
+  assert.deepEqual(f.run.operations.close!.predecessor?.utxoRef, f.run.verification.default!.utxoRef);
+  assert.equal(lifecycleDatum(f.run, "close").version, 1);
+  assert.equal(lifecycleDatum(f.run, "close").commitment, f.run.updatedCommitment);
+  f.confirm("close"); await verifyLifecycle(f.context, f.run, "close");
+  assert.deepEqual(f.run.verification.close!.events, ["registered", "amended", "pledged", "defaulted", "closed"]);
+  assert.equal(f.run.expected.state, "Closed"); assert.equal(f.posts(), 0);
+  await assert.rejects(planLifecycle(f.context, f.run, "close"), /replanned/);
+});
+
+test("direct registration to Pledged v0 to Closed v0 has separate history", async () => {
+  const f = await fixture(), another = await fixture();
+  assert.notEqual(f.run.invoiceKey, another.run.invoiceKey);
+  await planLifecycle(f.context, f.run, "register"); f.confirm("register"); await verifyLifecycle(f.context, f.run, "register");
+  await planLifecycle(f.context, f.run, "pledge");
+  assert.equal(lifecycleDatum(f.run, "pledge").version, 0);
+  assert.equal(lifecycleDatum(f.run, "pledge").commitment, f.run.originalCommitment);
+  f.confirm("pledge"); await verifyLifecycle(f.context, f.run, "pledge");
+  await planLifecycle(f.context, f.run, "close");
+  assert.equal(lifecycleDatum(f.run, "close").version, 0);
+  assert.equal(lifecycleDatum(f.run, "close").commitment, f.run.originalCommitment);
+  f.confirm("close"); await verifyLifecycle(f.context, f.run, "close");
+  assert.deepEqual(f.run.verification.close!.events, ["registered", "pledged", "closed"]);
+  assert.equal(f.posts(), 0);
+});
+
+test("unresolved amendment and default cannot be bypassed", async () => {
+  const a = await fixture();
+  await planLifecycle(a.context, a.run, "register"); a.confirm("register"); await verifyLifecycle(a.context, a.run, "register");
+  await planLifecycle(a.context, a.run, "amend");
+  await assert.rejects(planLifecycle(a.context, a.run, "pledge"), /Unresolved amendment/);
+  const b = await fixture();
+  await planLifecycle(b.context, b.run, "register"); b.confirm("register"); await verifyLifecycle(b.context, b.run, "register");
+  await planLifecycle(b.context, b.run, "pledge"); b.confirm("pledge"); await verifyLifecycle(b.context, b.run, "pledge");
+  await planLifecycle(b.context, b.run, "default");
+  await assert.rejects(planLifecycle(b.context, b.run, "close"), /Unresolved default/);
+  assert.equal(a.posts() + b.posts(), 0);
 });

@@ -107,3 +107,24 @@ Existing pledge submission evidence is preserved; full live verification is
 still pending. See the Cardano package README for configuration, request-count
 comparison and the read-only verification command. No live transaction was
 signed or submitted.
+
+## P3 Phase 7.3 — local closure acceptance
+
+The lifecycle harness now handles Close after confirmed Defaulted v1 or direct
+Pledged v0. It can pledge a confirmed registration without amendment while
+blocking unresolved amendments, and blocks closure while a default is unresolved.
+The operation retains lender-only approval, current UTxO/evaluation checks,
+atomic intent, one submission attempt and authenticated historical verification.
+The Cardano package README contains the separate Scenario A/B developer commands.
+Existing Phase 7.1/7.2 on-chain evidence and provider pacing remain preserved.
+No live closure transaction was signed or submitted during this implementation.
+Live acceptance remains pending for both closure scenarios.
+
+Local Phase 7.3 validation (9 Dec 2026): Cardano typecheck/build and 93/93
+tests pass (90 baseline plus three focused closure-path tests); Aiken
+format/check/build and 67/67 checks pass; shared and API builds and 10/10 API
+tests pass; frontend build, 12/12 tests and lint pass. CLI syntax and Git
+whitespace checks pass. Existing Scenario A manifest validates against unchanged
+plan hashes, with register/amend/pledge/default still confirmed. Reviewed
+validator hash and blueprint SHA-256 match the required values. Live closure
+acceptance for Scenario A and Scenario B remains pending developer execution.
