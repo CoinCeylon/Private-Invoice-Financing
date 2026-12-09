@@ -3,7 +3,32 @@
 Where the project stands right now. `TASKS.md` is the plan; this file is the state.
 **Update it at the end of every work session** (what changed, what is next, what is blocked).
 
-Last updated: **1 Dec 2026**
+Last updated: **9 Dec 2026**
+
+## P3 Phase 7.2 — pledge/default harness implemented; live acceptance pending
+
+Added one `preprod:lifecycle` CLI for planning, explicitly approving/executing,
+verifying and reconciling fresh synthetic registration and amendment. Versioned
+ignored manifests retain exact plans, public context, current state, confirmations
+and attempt history. Atomic file updates, exclusive locks, current-ledger checks,
+verified witness assembly and durable pre-POST intent prevent accidental retries
+of ambiguous attempts. Existing builders/providers/encoders/history are reused;
+contracts, frozen interfaces, Phase 6C invoice/evidence and existing wallets are
+preserved. No live transaction was signed or submitted.
+
+Local validation: Cardano 86/86 tests (78 baseline plus 8 lifecycle tests), API
+10/10, frontend 12/12; typecheck/build, shared/API/frontend builds and frontend
+lint pass. Aiken format/check/build pass (67/67 checks), as do CLI syntax and
+Git whitespace checks. The reviewed blueprint checksum is unchanged.
+The [lifecycle guide](packages/cardano-registry/README.md#phase-71-lifecycle-acceptance-locally-implemented-live-acceptance-pending)
+contains exact pnpm 12.21.0 commands and recovery constraints.
+
+Phase 7.1 registration and amendment were live verified in the supplied run
+evidence. Phase 7.2 adds pledge and default to that same manifest without
+rewriting earlier plans or hashes. Provider credentials are not exported here,
+so Phase 7.2 live planning was not run. Next, the developer reviews, executes
+and verifies pledge, then separately approves, executes and verifies default.
+Closure, cancellation and concurrent pledge acceptance remain later work.
 
 ## Stage
 
@@ -20,13 +45,16 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 | Backend `apps/api` | P2 | **Stage 1 done (1 Dec).** Every `InvoiceVeilApi` route (`docs/interfaces.md` § 6) and the document route; every `InvoiceAction` checked against `actionRules` with the mock's messages; upload stores the file and calls `/extract/invoice` (no file: generated fictional sample); approval runs `/check/invoice` (stored, advisory) and registers on Cardano; proof and slip reading run in the background; sealed offers; disclosure to the selected lender only; opening check; payee read from Cardano; settlement and buyer track record from payment history. `CHAIN_MODE=fake` uses the shared fakes and rebuilds them from the database at start. Chain event indexer (upsert on `tx_id, kind`). Migration `serve_workflow` adds `invoice_status_changes`, invoice number and term, PO and receipt line items, payment arrival day. Seed: PO-7781 and GRN-3309 (LKR 120,000), INV-2026-0042 (LKR 150,000) awaiting review, six paid invoices. 54 tests (workflow, visibility, indexer, restart) on throwaway databases. How to use: `apps/api/README.md`. |
 | Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario and drive the API in fake mode. Used by the web app (`routes`, money types). No test runner in the package itself; the API tests cover the fakes. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
-| Cardano `contracts/cardano` | P3 | Not started (folder does not exist yet). No preprod wallets or spike recorded. |
+| Cardano `contracts/cardano` | P3 | Phase 6C.6 read-only live verification is locally implemented: confirmed recovery journal reconciliation, current Pledged UTxO/min-ADA checks, structured Ogmios second-pledge evidence gates and historical event/cursor verification. Actual live verification remains developer-controlled and pending. |
 | Midnight `contracts/midnight` | P4 | Not started (folder does not exist yet). Proof server runs in Compose. No spike recorded. |
 | Research | P5 | No interviews recorded yet. Two are due by 30 Nov. |
 
 ## Next up
 
 - Everyone: read your section of `docs/interfaces.md`, raise problems with P1 by 29 Nov.
+- P3: Developer creates a Demeter Preprod Blockfrost port, runs wallet setup/readiness, funds dedicated Preprod wallets, and explicitly executes the Phase 6 smoke test. Then Phase 7 expands live lifecycle/contention coverage. Coordinate provider selection, event identity and reconciliation with P2.
+- P4: tool spike (first proof) and minimum-value circuit.
+- P2: remaining tables and routes behind `InvoiceVeilApi`, with `CHAIN_MODE=fake`; use shared `actionRules` when building `act`.
 - P3 and P4: tool spikes (faucet wallets, first transaction / first proof). These are the biggest risk.
 - P2: hand-off by 3 Dec (merge `backend-Nadil` to `main`), then Stage 3 items: late-payment penalty, lender balance deadline, Defaulted fixture, cloud deployment with Compose and Caddy.
 - P1 (integration): wire `CHAIN_MODE=real` in `createChainServices` (`apps/api/src/chain.ts`); decide whether the buyer approval screen should show the stored `/check/invoice` result (needs a field in `BuyerInvoice`).
@@ -34,17 +62,42 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 
 ## Risks and blockers
 
-- Cardano and Midnight work has not started and is 6 days from hand-off.
+- Standalone Cardano Preprod acceptance passed. Backend integration, canonical invoice uniqueness, distributed financing reservations and cross-chain commitment compatibility remain pending. Midnight work has not started.
 - Organizer GitHub access must be confirmed by 5 Dec, 11:59 PM.
 - The API assumes one running instance: actions on an invoice are serialised in memory, and fake chains live in memory.
 
 ## Branches
 
 - `main`: everything above.
+- `feature/p3-cardano-registry`: P3 Phase 6.1 Demeter compatibility plus prior phases are present for review.
 - `Invoice-List-Slice-Nadil` (local and remote): older slice of the invoice list work; check whether it is already in `main` before deleting.
 
 ## Log
 
+- **7 Dec**: Phase 6C.6.1 context and acceptance implementation completed locally.
+  Independent context checks and controlled Scalus Available/Pledged comparison
+  replace unconditional inconclusive termination. Diagnostic bodies balance
+  Mesh placeholder fee/change using actual inputs. Developer-reported live
+  structured rejection/history is preserved; the revised balanced diagnostic
+  requires a fresh live verification run. Exact runtime predicate remains unobserved.
+
+- **5 Dec**: P3 added Phase 6B buyer-funded distribution planning and explicit execution controls. The default plan sends independent 90 ADA funding and 10 ADA collateral outputs to supplier and lender, plus buyer collateral and change; planning never signs or submits. The developer confirmed the funded Preprod distribution live; existing wallets remain preserved and Cardano tests pass 52/52.
+- **5 Dec**: P3 added the Phase 6C.1 Demeter Plutus-evaluation compatibility hotfix. Demeter now sends raw `application/cbor` to `/utils/txs/evaluate` with bounded sanitized diagnostics; legacy Blockfrost keeps its JSON evaluator path. A read-only `provider:evaluate` diagnostic builds against current provider UTxOs and parameters without signing, submitting or writing a manifest. The existing smoke manifest now records a confirmed registration with no pledge transaction; no new live transaction was attempted.
+- **5 Dec**: P3 added Phase 6C.2 hybrid evaluation support. An explicit `CARDANO_EVALUATOR=ogmios` selects the approved Preprod Ogmios V7 JSON-RPC adapter for evaluation only; query, protocol, indexing and submission remain on the existing provider. Ogmios requests are correlated, schema-validated, sequential, bounded and sanitized. No live Ogmios evaluation, wallet mutation or transaction submission was performed.
+- **5 Dec**: P3 added Phase 6C.3 pledge diagnostics and safe recovery. Submission errors now distinguish structured phase-2 failures from integrity/context, funding, authorization, mempool and ambiguous transport outcomes; no submission POST is retried. `preprod:diagnose-pledge` decodes and re-evaluates the exact recorded unsigned pledge read-only, while smoke recovery keeps registration and pledge lifecycle state independent and refuses automatic replacement of an ambiguous pledge. Cardano tests: 64/64. No live diagnostic or transaction submission was performed.
+- **6 Dec**: P3 added Phase 6C.4 ledger-validity diagnostics and fixed an evidence-confirmed pledge construction defect. CST redeemer tags are normalized across encoded numeric and Ogmios string forms; actual multi-assets, inline datums, serialized output sizes, minimum ADA, collateral and value conservation are reported. The recorded Pledged output was 133,610 lovelace below its 1,913,640 minimum, so datum-changing builders now top up successor registry outputs from authorized funding while preserving assets and validator rules. Cardano tests: 67/67. No transaction was signed or submitted.
+- **6 Dec**: P3 added Phase 6C.5 controlled pledge recovery. Eligibility requires positive serialized-output minimum-ADA evidence, unchanged authenticated Available UTxO, available inputs/collateral and no confirmed/pending/indexed original; 404-only evidence is rejected. `preprod:recover-pledge` is plan-only by default, writes a separate immutable replacement plan, and has explicit live-test/transaction-ID/plan-hash gates, fresh revalidation, one-shot signing/submission journaling and a concurrency lock. No wallet credentials were read and no transaction was signed or submitted.
+- **6 Dec**: P3 added Phase 6C.6 `preprod:verify-pledge`. The read-only verifier reconciles the confirmed recovery journal, validates the current Pledged UTxO and minimum ADA, requires a genuine structured Ogmios phase-2 rejection for a second pledge using the current input, re-fetches unchanged state, and verifies historical registration/pledge events plus the exclusive registration-slot cursor. No live command, signing or submission was performed.
+- **6 Dec**: Developer-confirmed Preprod evidence records a valid corrected pledge: 4,076-byte signed transaction, 1,913,640-lovelace registry output, singleton registry token, no mint/burn, expected lender and preserved commitment. Standalone second-pledge/event verification remains pending explicit read-only execution.
+- **5 Dec**: P3 applied the verified Demeter configuration hotfix: explicit `.demeter.run` base URL, `project_id` authentication, strict endpoint/token validation, normalized `/api/v0` paths, live protocol/cost-model validation and a read-only `provider:verify` command. Existing wallets remain preserved; no wallet file was read or changed and no live transaction was submitted. Cardano tests: 50/50.
+- **5 Dec**: P3 added explicit Demeter/legacy-Blockfrost Preprod selection, header-authenticated Demeter transport, network-magic verification, weighted request pacing and provider-safe live tooling. All 49 Cardano package tests pass offline. No credentials were generated and no live request or transaction was made.
+- **5 Dec**: P3 locally implemented Phase 6 demo signers, cryptographically verified witness merging, signed Blockfrost submission, wallet setup/readiness/preparation commands and a resumable opt-in Preprod smoke test. All 43 Cardano package tests pass. No credentials were generated and no live transaction was submitted; funded Preprod verification remains pending.
+- **2 Dec**: P3 implemented authenticated current-state queries, bounded confirmation polling, anchored Blockfrost history pagination and all registry event reconstruction. Duplicate lineages remain separate, malformed history and frozen replay-key collisions fail closed, and 32 Cardano package tests pass offline. Live Preprod behavior remains unverified.
+- **2 Dec**: P3 added Mesh builders for register, amend, pledge, default, close and cancel, with offline Plutus evaluation, blueprint loading and authenticated UTxO resolution. Live chain capabilities remain pending.
+
+- **2 Dec**: P3 completed the Phase 3 validator review, expanded adversarial checks and recorded execution measurements and the P2 handoff. Preprod verification remains pending.
+- **2 Dec**: P3 verified the registry validator, regenerated the Plutus V3 blueprint and passed the Cardano, API and frontend regression checks. Mesh and Preprod remain future work.
+- **1 Dec**: P3 Phase 1 foundation added: Aiken contract scaffold and blueprint, frozen registry datum/state types, fail-closed validator, Mesh-backed package boundary, documentation and smoke tests. Aiken format/check/build and TypeScript typecheck/build/tests pass; no wallet or transaction was created.
 - **1 Dec**: P2 Stage 1 finished on `backend-Nadil`. API serves the whole flow over HTTP with `CHAIN_MODE=fake`; `http-api.ts` implements every method (10 vitest tests with mocked `fetch`); API and web Dockerfiles; README versions table; `apps/api/README.md`. Checked: 54 API tests and 19 web tests pass, builds and lint clean, and the demo story clicked through in the browser on the Docker images (real `/check/invoice` returned the LKR 30,000 difference; real slip OCR flagged a wrong account and reference; a re-uploaded invoice was refused at the pledge with `already-financed`). Differences from `docs/interfaces.md` for P1 are listed in `apps/api/README.md` ("How it behaves").
 - **28 Nov**: P2 tables added (migration `20261128075205_add_workflow_tables`); build, 10 API tests and seed pass in the dev container. `memberships` is a person-to-organization link, not used until there is sign-in.
 - **28 Nov**: API uses `statusLabels`, `listingStatusCodes`, `Currency`, `Money` and `isCurrency` from `@invoice-veil/shared` instead of its own copies (build and 10 API tests pass).
@@ -52,3 +105,112 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 - **27 Nov**: Roles rearranged (P1 = AI + integration lead), `TASKS.md` rewritten into independent tracks with a 3 Dec hand-off, this file added, README Team and Folders tables updated.
 - **24 Nov**: Extraction service added to Compose and proxied through the API; dev container deps moved to Docker volumes; seed script and first real read path (`GET /invoices`); README how-to-run.
 - **22–23 Nov**: Starter projects merged (web, API + shared, extraction service).
+
+## Phase 7.2.1
+
+Demeter pacing, shared cooldown and validated bounded datum caching added.
+Existing pledge submission evidence is preserved; full live verification is
+still pending. See the Cardano package README for configuration, request-count
+comparison and the read-only verification command. No live transaction was
+signed or submitted.
+
+## P3 Phase 7.3 — local closure acceptance
+
+The lifecycle harness now handles Close after confirmed Defaulted v1 or direct
+Pledged v0. It can pledge a confirmed registration without amendment while
+blocking unresolved amendments, and blocks closure while a default is unresolved.
+The operation retains lender-only approval, current UTxO/evaluation checks,
+atomic intent, one submission attempt and authenticated historical verification.
+The Cardano package README contains the separate Scenario A/B developer commands.
+Existing Phase 7.1/7.2 on-chain evidence and provider pacing remain preserved.
+No live closure transaction was signed or submitted during this implementation.
+Live acceptance remains pending for both closure scenarios.
+
+Local Phase 7.3 validation (9 Dec 2026): Cardano typecheck/build and 93/93
+tests pass (90 baseline plus three focused closure-path tests); Aiken
+format/check/build and 67/67 checks pass; shared and API builds and 10/10 API
+tests pass; frontend build, 12/12 tests and lint pass. CLI syntax and Git
+whitespace checks pass. Existing Scenario A manifest validates against unchanged
+plan hashes, with register/amend/pledge/default still confirmed. Reviewed
+validator hash and blueprint SHA-256 match the required values. Live closure
+acceptance for Scenario A and Scenario B remains pending developer execution.
+
+## P3 Phase 7.4 — cancellation harness implemented; live acceptance pending
+
+Both Phase 7.3 closure scenarios are developer reported as live verified:
+Scenario A ended Closed v1 with five verified events; Scenario B ended Closed
+v0 with registered → pledged → closed. The existing manifests and Phase 6C
+evidence remain untouched. Phase 7.4 extends the same lifecycle command with
+Cancel from confirmed Available v0 or v1, reusing the existing builder and
+execution safeguards. A fresh separate run is required for live acceptance.
+The Cardano package README has exact developer commands. No live transaction
+was signed or submitted during implementation.
+
+Local Phase 7.4 validation (9 Dec 2026): Cardano typecheck/build and 96/96
+tests passed (93 baseline plus three cancellation tests); Aiken format/check/build
+and 67/67 checks passed; shared/API build and 10/10 API tests passed; frontend
+build, 12/12 tests and lint passed. CLI syntax and Git whitespace checks passed.
+Both existing closure manifests validate with all prior operations confirmed and
+unchanged plan hashes. Reviewed validator hash and blueprint checksum match.
+The new cancellation run has not been created or submitted live.
+
+## P3 Phase 7.5 — competing pledge protection
+
+Developer-supplied Phase 7.4 Scenario C confirms registered → cancelled, with
+Cancelled v0 and a preserved terminal registry output. A new lifecycle contest
+command prepares a normal executable pledge and a separate unsigned alternate
+against one confirmed Available predecessor. The alternate uses the existing
+buyer wallet as a distinct proposed lender and is kept in an ignored diagnostic
+artifact. Offline tests evaluate both candidates with Scalus and simulate
+both winner orders; the losing original input becomes stale. Read-only contest
+reconciliation also requires one winning Pledged output, two authentic events,
+loser not indexed and a script-rejected second pledge. No live registration or
+pledge was signed or submitted here. Developer-controlled live acceptance is
+pending; the Cardano README has exact commands and scope limitations.
+
+Local Phase 7.5 validation (9 Dec 2026): Cardano typecheck/build and 97/97
+tests pass (96 baseline plus one two-order competing pledge test); Aiken
+format/check/build and 67/67 checks pass; shared/API build and 10/10 API
+tests pass; frontend build, 12/12 tests and lint pass. CLI syntax and Git
+whitespace checks pass. Three prior live manifests validate with unchanged
+confirmed plans. Validator hash and blueprint checksum match the reviewed
+identities. Live Scenario D remains pending developer execution.
+
+## Phase 7.6 — local authorization acceptance
+
+Phase 7.5 is live verified per supplied Scenario D evidence. Added a bounded,
+read-only lifecycle `security check` for Default and Close with unrelated lender
+context, using valid controls and the existing builder/evaluator. No operation
+plans or confirmed evidence are modified. Authorization and prohibited-state
+coverage matrices are in the Cardano README and SECURITY.md. Existing Aiken
+matrix/signer tests are reused; focused Scalus tests cover context mutation and
+failure classification. Phase 7.6 live negative acceptance remains pending.
+
+Phase 7.6 local validation: Cardano typecheck/build and 100/100 tests pass
+(97 existing plus three focused acceptance tests); Aiken format/check/build
+and 67/67 checks pass; shared/API builds and 10/10 API tests pass; frontend
+build, 12/12 tests and lint pass. CLI syntax and whitespace checks pass.
+Validator hash and blueprint checksum match the reviewed identities.
+The live read-only command has not been run; acceptance remains pending
+Scenario D evaluation by the developer. No negative candidate was signed or
+submitted, and pre-existing staging was preserved.
+
+## Phase 7.7 consolidated acceptance
+
+Added read-only `preprod:lifecycle acceptance check` with explicit JSON
+configuration, one authenticated history scan, current-state comparisons and
+fourteen expected confirmations across five existing scenarios. See the
+Cardano package README for exact configuration and command. No plans or
+confirmed artifacts are written. Phase 7.6 Default/Close unrelated-lender
+checks are live verified from developer-supplied logs; these representative
+checks are distinguished from offline Aiken/Scalus coverage and fresh read
+verification. Provider failure is incomplete acceptance, never a pass.
+Fresh consolidated live read verification remains pending developer execution.
+
+Phase 7.7 validation: 103/103 Cardano tests, 67/67 Aiken checks, 10/10 API
+and 12/12 frontend tests passed. Required builds, typecheck, format, lint and
+CLI syntax checks passed. Existing evidence configuration was loaded successfully
+in an offline transport test, with an intentionally unavailable provider
+correctly yielding incomplete. No provider credentials are exported here, so
+fresh consolidated ledger verification remains pending. No plans, wallets or
+confirmed evidence were modified; pre-existing staging was preserved.

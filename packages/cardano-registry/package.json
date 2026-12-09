@@ -1,0 +1,41 @@
+{
+  "name": "@invoice-veil/cardano-registry",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "preprod:lifecycle": "pnpm run build && node scripts/live.mjs lifecycle",
+    "build": "tsc -p tsconfig.json && node scripts/copy-blueprint.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "wallet:setup": "pnpm run build && node scripts/live.mjs setup",
+    "wallet:readiness": "pnpm run build && node scripts/live.mjs readiness",
+    "provider:verify": "pnpm run build && node scripts/live.mjs verify-provider",
+    "provider:evaluate": "pnpm run build && node scripts/live.mjs evaluate-provider",
+    "preprod:diagnose-pledge": "pnpm run build && node scripts/live.mjs diagnose-pledge",
+    "preprod:recover-pledge": "pnpm run build && node scripts/live.mjs recover-pledge",
+    "preprod:verify-pledge": "pnpm run build && node scripts/live.mjs verify-pledge",
+    "wallet:distribute": "pnpm run build && node scripts/live.mjs distribute",
+    "wallet:prepare": "pnpm run build && node scripts/live.mjs prepare",
+    "preprod:smoke": "pnpm run build && node scripts/live.mjs smoke"
+  },
+  "dependencies": {
+    "@invoice-veil/shared": "workspace:*",
+    "@meshsdk/core": "1.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3"
+  }
+}
