@@ -447,3 +447,20 @@ are validator evidence for authorization, invalid sources and terminal states.
 The harness tests separately cover exact predecessor, plan approval and actual
 historical verification. The developer reported live verification of both
 Phase 7.3 closure scenarios. Phase 7.4 live acceptance remains pending.
+
+## Phase 7.5 competing pledge evidence
+
+The diagnostic contest builds two separately evaluated unsigned pledge bodies
+against one authenticated Available UTxO. The chosen lender and a distinct
+buyer-as-lender identity produce separate transaction IDs and approval hashes.
+The alternate body is stored outside the executable manifest and has no signing
+or submission command. Offline tests simulate both possible ledger winner
+orders and show the other candidate's original input becomes stale. This is
+simulated ledger conflict evidence, separate from actual Scalus evaluation of
+both original candidates and existing Aiken/Phase 6C sequential rejection
+coverage. The live command executes at most one reviewed candidate and verifies
+stale loser, one Pledged output and authentic two-event history afterward.
+Local locking is not distributed concurrency control. Cardano UTxO consumption
+is scoped to one output and does not establish global invoice uniqueness. P2
+must provide canonical identities, durable reservations, idempotency and
+rollback-aware processing. Phase 7.5 live acceptance remains pending.

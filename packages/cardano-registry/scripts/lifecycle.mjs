@@ -1,14 +1,16 @@
 import { providerFromEnvironment } from "../dist/provider.js";
+import { readFile } from "node:fs/promises";
 import { createRegistry } from "../dist/registry.js";
 import { newLifecycle, lifecycleFile, readLifecycle, withLifecycleLock, atomicLifecycleWrite,
-  validateRun, planLifecycle, executeLifecycle, verifyLifecycle } from "../dist/lifecycle.js";
+  validateRun, planLifecycle, executeLifecycle, verifyLifecycle, competingPledge, verifyCompetingPledge } from "../dist/lifecycle.js";
 
 export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity, loadMnemonics, signersFrom }) {
   const [action, ...args] = process.argv.slice(3);
   const operation = action === "status" ? undefined : args.shift();
-  if (!["plan", "execute", "verify", "status"].includes(action) ||
-      action !== "status" && !["register", "amend", "pledge", "default", "close", "cancel"].includes(operation)) {
-    throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend|pledge|default|close|cancel>, or lifecycle status");
+  if (!["plan", "execute", "verify", "status", "contest"].includes(action) ||
+      action === "contest" && !["prepare", "check"].includes(operation) ||
+      ["plan", "execute", "verify"].includes(action) && !["register", "amend", "pledge", "default", "close", "cancel"].includes(operation)) {
+    throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend|pledge|default|close|cancel>, lifecycle contest <prepare|check>, or lifecycle status");
   }
   const approval = { live: process.env.CARDANO_LIVE_TEST, execute: false };
   const seen = new Set();
@@ -43,6 +45,22 @@ export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity,
     if (action === "plan") {
       result = await planLifecycle(context, run, operation);
       await atomicLifecycleWrite(file, run, fresh);
+    } else if (action === "contest") {
+      const artifact = file.replace(/\.json$/, "-contest.json");
+      if (operation === "prepare") {
+        if (run.operations.amend || run.operations.default || run.operations.close || run.operations.cancel)
+          throw new Error("Contest requires a fresh registration-only lifecycle run.");
+        const candidate = await competingPledge(context, run, run.signers.buyer);
+        await atomicLifecycleWrite(artifact, candidate, true);
+        result = { artifact, predecessor: candidate.predecessor,
+          winner: candidate.winner, competitor: { txId: candidate.competitor.txId,
+            planHash: candidate.competitor.planHash, lender: candidate.competitor.lender,
+            requiredSigners: candidate.competitor.requiredSigners }, evaluation: candidate.evaluation,
+          status: candidate.status };
+      } else {
+        const candidate = JSON.parse(await readFile(artifact, "utf8"));
+        result = await verifyCompetingPledge(context, run, candidate);
+      }
     } else if (action === "execute") {
       result = await executeLifecycle(context, run, operation, approval,
         async () => Object.values(await signersFrom(await loadMnemonics())), persist);

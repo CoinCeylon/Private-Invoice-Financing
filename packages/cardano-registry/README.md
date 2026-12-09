@@ -897,3 +897,59 @@ authenticated terminal output, singleton token, minimum ADA and complete actual
 history. A missing or rate-limited verification response never authorizes
 resubmission; reconcile the same approved transaction. Phase 7.4 live
 confirmation remains pending.
+
+## Phase 7.5 competing pledge acceptance
+
+The `contest prepare` command requires a new run with verified registration
+and a normal **planned** pledge. It evaluates two unsigned pledge candidates
+against the same authenticated Available UTxO: the normal manifest lender and
+the already funded buyer wallet as a distinct proposed lender. The buyer is
+only a proposed lender in the diagnostic candidate. The normal manifest plan
+is the only executable candidate; its approval hash and operation status remain
+unchanged. An exclusively created, ignored `lifecycle-<id>-contest.json` artifact
+holds the alternate unsigned body, identities, predecessor and evaluation
+result. The alternate has no CLI signing or submission path. Keep that file
+alongside the run for later read-only checks.
+
+From the repository root, with existing provider credentials exported:
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+unset CARDANO_LIFECYCLE_MANIFEST
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan register
+export CARDANO_LIFECYCLE_MANIFEST="$PWD/.cardano-wallets/runs/lifecycle-<printed-id>.json"
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute register --execute --approve-tx <reviewed-register-tx-id> --approve-plan <reviewed-register-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify register
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan pledge
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle contest prepare
+# Inspect the two transaction IDs, lender identities, shared predecessor and
+# evaluation in the printed output and the -contest.json diagnostic artifact.
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute pledge --execute --approve-tx <reviewed-primary-pledge-tx-id> --approve-plan <reviewed-primary-pledge-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify pledge
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle contest check
+```
+
+`contest check` confirms the winning Pledged output and actual registered →
+pledged history, verifies the unsigned alternate transaction was not indexed,
+checks that its exact old registry input is stale, and evaluates a new second
+pledge against the Pledged output to require script rejection. It never signs
+or submits the alternate. A missing confirmation or rate-limited query is an
+incomplete check, not permission to retry. The resulting Pledged output should
+be retained as security evidence.
+
+The offline test independently evaluates both original candidates with
+Scalus, then **simulates** ledger consumption in both possible winner orders.
+It demonstrates the loser fails current-input checks after the shared UTxO is
+spent. The reviewed Aiken transition tests and Phase 6C live evidence cover
+sequential second-pledge rejection. Controlled live winner/stale-loser testing
+is not simultaneous network submission and does not prove a two-wallet network
+race. Local file locking only serializes processes sharing that file. The
+ledger's single-consumption rule protects one UTxO; global invoice uniqueness
+and distributed reservations are separate P2 duties. P2 must establish
+canonical invoice identity, database uniqueness, durable financing reservations,
+idempotency, distributed concurrency control, submission reconciliation and
+rollback-aware event processing.
+
+Phase 7.4 Register → Cancel has been live verified in the supplied Scenario C
+manifest. Phase 7.5 live acceptance remains developer controlled and pending.

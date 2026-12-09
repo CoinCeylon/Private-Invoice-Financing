@@ -147,3 +147,25 @@ build, 12/12 tests and lint passed. CLI syntax and Git whitespace checks passed.
 Both existing closure manifests validate with all prior operations confirmed and
 unchanged plan hashes. Reviewed validator hash and blueprint checksum match.
 The new cancellation run has not been created or submitted live.
+
+## P3 Phase 7.5 — competing pledge protection
+
+Developer-supplied Phase 7.4 Scenario C confirms registered → cancelled, with
+Cancelled v0 and a preserved terminal registry output. A new lifecycle contest
+command prepares a normal executable pledge and a separate unsigned alternate
+against one confirmed Available predecessor. The alternate uses the existing
+buyer wallet as a distinct proposed lender and is kept in an ignored diagnostic
+artifact. Offline tests evaluate both candidates with Scalus and simulate
+both winner orders; the losing original input becomes stale. Read-only contest
+reconciliation also requires one winning Pledged output, two authentic events,
+loser not indexed and a script-rejected second pledge. No live registration or
+pledge was signed or submitted here. Developer-controlled live acceptance is
+pending; the Cardano README has exact commands and scope limitations.
+
+Local Phase 7.5 validation (9 Dec 2026): Cardano typecheck/build and 97/97
+tests pass (96 baseline plus one two-order competing pledge test); Aiken
+format/check/build and 67/67 checks pass; shared/API build and 10/10 API
+tests pass; frontend build, 12/12 tests and lint pass. CLI syntax and Git
+whitespace checks pass. Three prior live manifests validate with unchanged
+confirmed plans. Validator hash and blueprint checksum match the reviewed
+identities. Live Scenario D remains pending developer execution.

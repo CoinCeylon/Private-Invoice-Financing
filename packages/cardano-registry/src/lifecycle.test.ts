@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { RegistryError } from "@invoice-veil/shared";
 import { test } from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +15,7 @@ import { decodeCstOutput } from "./ledgerDiagnostics.js";
 import type { RegistryProvider } from "./provider.js";
 import { newLifecycle, planLifecycle, executeLifecycle, verifyLifecycle, authorizeLifecycle,
   validateRun, PROTECTED_INVOICE, lifecycleDatum, atomicLifecycleWrite, withLifecycleLock,
-  lifecycleFile, validateLifecycleTx } from "./lifecycle.js";
+  lifecycleFile, validateLifecycleTx, competingPledge, verifyCompetingPledge, lifecycleInputs } from "./lifecycle.js";
 
 const script = loadBlueprint();
 async function fixture() {
@@ -33,14 +34,22 @@ async function fixture() {
       output: { address: signer.address, amount: [{ unit: "lovelace", quantity: String(quantity) }] } };
   }));
   let source: UTxO | undefined;
+  const history: UTxO[] = [];
   let stale = false, posts = 0;
   const provider: RegistryProvider = {
     evaluatorName: "ogmios",
     fetchAddressUTxOs: async address => stale ? [] : [...funds, ...(source ? [source] : [])].filter(row => row.output.address === address),
-    fetchUTxOs: async (hash, index) => [...funds, ...(source ? [source] : [])].filter(row => row.input.txHash === hash && row.input.outputIndex === index),
+    fetchUTxOs: async (hash, index) => [...funds, ...history, ...(source ? [source] : [])].filter(row => row.input.txHash === hash && row.input.outputIndex === index),
     parameters: async () => ({ protocol: DEFAULT_PROTOCOL_PARAMETERS,
       costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST] }),
-    evaluate: async (cbor, inputs) => new cst.OfflineEvaluatorScalus({ fetchUTxOs: async () => [] } as unknown as IFetcher, "preprod").evaluateTx(cbor, inputs),
+    evaluate: async (cbor, inputs) => {
+      try { return await new cst.OfflineEvaluatorScalus({ fetchUTxOs: async () => [] } as unknown as IFetcher, "preprod").evaluateTx(cbor, inputs); }
+      catch (error) {
+        if (error && typeof error === "object" && "message" in error && String(error.message).startsWith("Error evaluated"))
+          throw new RegistryError("script-rejected", "Offline Scalus rejected the validator transition.");
+        throw error;
+      }
+    },
     fetchTransaction: async () => null,
     submitTx: async () => { posts++; throw new Error("ambiguous transport outcome"); },
   };
@@ -56,10 +65,11 @@ async function fixture() {
           collateral: false, reference: false };
       });
       const inputs = [...funds, ...(source ? [source] : [])].map(row => ({ ...row, collateral: false, reference: false }));
+      if (source) history.push(source);
       source = outputs.find(row => row.output.address === script.address)!;
       const slot = ["register", "amend", "pledge", "default", "close", "cancel"].indexOf(operation) * 10 + 10;
-      provider.fetchTransaction = async () => ({ txHash: plan.tx.txId, slot, validContract: true,
-        txIndex: 0, blockHeight: slot, blockTime: slot, blockHash: "99".repeat(32) });
+      provider.fetchTransaction = async hash => hash === plan.tx.txId ? ({ txHash: plan.tx.txId, slot, validContract: true,
+        txIndex: 0, blockHeight: slot, blockTime: slot, blockHash: "99".repeat(32) }) : null;
       provider.fetchTransactionIO = async () => ({ hash: plan.tx.txId, inputs, outputs });
       provider.fetchTransactionCbor = async () => plan.tx.cbor;
       events.push({ kind: ({ register: "registered", amend: "amended", pledge: "pledged", default: "defaulted", close: "closed", cancel: "cancelled" } as const)[operation], invoiceKey: run.invoiceKey,
@@ -282,4 +292,36 @@ test("unresolved amendment or pledge and stale predecessor block cancellation", 
   await planLifecycle(b.context, b.run, "pledge");
   await assert.rejects(planLifecycle(b.context, b.run, "cancel"), /blocks cancellation/);
   assert.equal(a.posts() + b.posts(), 0);
+});
+
+test("two independently evaluated pledge candidates share one Available input; either winner makes the other stale", async () => {
+  for (const reverse of [false, true]) {
+    const f = await fixture();
+    await planLifecycle(f.context, f.run, "register"); f.confirm("register"); await verifyLifecycle(f.context, f.run, "register");
+    await planLifecycle(f.context, f.run, "pledge");
+    const contest = await competingPledge(f.context, f.run, f.run.signers.buyer);
+    assert.notEqual(contest.winner.txId, contest.competitor.txId);
+    assert.notEqual(contest.winner.lender, contest.competitor.lender);
+    assert.equal(contest.predecessor, f.run.verification.register!.utxoRef);
+    assert.equal(contest.evaluation.tag, "SPEND");
+    assert.equal(f.posts(), 0);
+    if (!reverse) {
+      f.confirm("pledge"); await verifyLifecycle(f.context, f.run, "pledge");
+      await assert.rejects(lifecycleInputs(f.context.provider, {
+        cbor: contest.competitor.cbor, txId: contest.competitor.txId,
+        requiredSigners: contest.competitor.requiredSigners }), /stale or inconsistent/);
+      const verified = await verifyCompetingPledge(f.context, f.run, contest);
+      assert.deepEqual(verified.history, ["registered", "pledged"]);
+      assert.equal(verified.secondPledgeEvaluation, "script-rejected");
+    } else {
+      // Simulated ledger application of B; no signature or submission occurs.
+      const original = f.run.operations.pledge!;
+      f.run.operations.pledge = { ...original,
+        tx: { cbor: contest.competitor.cbor, txId: contest.competitor.txId,
+          requiredSigners: contest.competitor.requiredSigners }, planHash: contest.competitor.planHash };
+      f.confirm("pledge");
+      await assert.rejects(lifecycleInputs(f.context.provider, original.tx), /stale or inconsistent/);
+    }
+    assert.equal(f.posts(), 0);
+  }
 });

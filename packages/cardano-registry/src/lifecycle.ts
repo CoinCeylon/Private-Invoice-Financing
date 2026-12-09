@@ -265,6 +265,81 @@ export async function planLifecycle(context: LifecycleContext, run: LifecycleRun
   run.operations[operation] = plan;
   return verification;
 }
+
+/** Unsigned diagnostic candidate. It is never installed as an executable run operation. */
+export async function competingPledge(context: LifecycleContext, run: LifecycleRun, alternateLender: string) {
+  validateRun(run, context.script, context.checksum, context.providerName);
+  requireThat(alternateLender !== run.signers.lender && /^[0-9a-f]{56}$/.test(alternateLender),
+    "A distinct public lender identity is required.");
+  const winningPlan = run.operations.pledge;
+  requireThat(winningPlan?.status === "planned" && winningPlan.predecessor,
+    "Prepare the primary pledge plan before its competitor.");
+  const predecessor = await currentPredecessor(context, run, "pledge");
+  requireThat(predecessor, "Missing authenticated Available predecessor.");
+  requireThat(canonical(predecessor) === canonical(winningPlan.predecessor), "Primary pledge predecessor changed.");
+  const tx = await context.registry.pledge(run.invoiceKey, alternateLender);
+  const parameters = await context.provider.parameters();
+  const diagnosticRun = { ...run, signers: { ...run.signers, lender: alternateLender } };
+  const plan: LifecyclePlan = { operation: "pledge", tx, predecessor,
+    parametersHash: lifecycleHash(parameters), planHash: "", status: "planned", history: [] };
+  plan.planHash = planHash(diagnosticRun, plan);
+  const inputs = await lifecycleInputs(context.provider, tx);
+  const checked = validateLifecycleTx(diagnosticRun, plan, context.script, inputs, parameters);
+  const results = await context.provider.evaluate(tx.cbor, inputs);
+  const redeemer = cst.deserializeTx(tx.cbor).witnessSet().redeemers()?.values()[0];
+  requireThat(context.provider.evaluatorName === "ogmios" && redeemer && results.length === 1 &&
+    results[0].tag === "SPEND" && results[0].index === Number(redeemer.index()) &&
+    BigInt(results[0].budget.mem) <= redeemer.exUnits().mem() &&
+    BigInt(results[0].budget.steps) <= redeemer.exUnits().steps(), "Competing pledge evaluation failed.");
+  requireThat(tx.txId !== winningPlan.tx.txId && predecessor.utxoRef === winningPlan.predecessor.utxoRef,
+    "Pledge candidates must be distinct and share the registry predecessor.");
+  return { kind: "pledge-contest" as const, version: 1 as const, runId: run.runId,
+    invoiceKey: run.invoiceKey, predecessor: predecessor.utxoRef,
+    winner: { txId: winningPlan.tx.txId, planHash: winningPlan.planHash, lender: run.signers.lender },
+    competitor: { txId: tx.txId, planHash: plan.planHash, lender: alternateLender,
+      cbor: tx.cbor, requiredSigners: tx.requiredSigners },
+    evaluation: { tag: results[0].tag, index: results[0].index, budget: results[0].budget },
+    checked, status: "unsigned" as const };
+}
+
+/** Read-only reconciliation of the exact losing body after normal winner confirmation. */
+export async function verifyCompetingPledge(context: LifecycleContext, run: LifecycleRun,
+  contest: Awaited<ReturnType<typeof competingPledge>>) {
+  validateRun(run, context.script, context.checksum, context.providerName);
+  requireThat(contest.kind === "pledge-contest" && contest.runId === run.runId &&
+    contest.invoiceKey === run.invoiceKey && contest.status === "unsigned" &&
+    contest.winner.txId === run.operations.pledge?.tx.txId &&
+    contest.winner.planHash === run.operations.pledge?.planHash &&
+    contest.predecessor === run.operations.pledge.predecessor?.utxoRef &&
+    resolveTxHash(contest.competitor.cbor) === contest.competitor.txId,
+    "Competing pledge artifact mismatch.");
+  requireThat(run.operations.pledge.status === "confirmed" && run.verification.pledge,
+    "Verify the winning pledge first.");
+  requireThat((await context.provider.fetchTransaction?.(contest.competitor.txId)) === null,
+    "Losing pledge unexpectedly indexed.");
+  const current = await context.registry.getEntry(run.invoiceKey);
+  requireThat(current?.state === "Pledged" && current.utxoRef === run.verification.pledge.utxoRef &&
+    current.lender === run.signers.lender && current.utxoRef !== contest.predecessor,
+    "Winning Pledged state is missing.");
+  try {
+    await lifecycleInputs(context.provider, { cbor: contest.competitor.cbor,
+      txId: contest.competitor.txId, requiredSigners: contest.competitor.requiredSigners });
+    throw new Error("Competing pledge predecessor unexpectedly remains spendable.");
+  } catch (error) {
+    requireThat(error instanceof Error && /stale or inconsistent/.test(error.message),
+      "Competing pledge stale-input evidence unavailable.");
+  }
+  let secondPledgeRejected = false;
+  try { await context.registry.pledge(run.invoiceKey, contest.competitor.lender); }
+  catch (error) { if ((error as { code?: string }).code === "script-rejected") secondPledgeRejected = true; else throw error; }
+  requireThat(secondPledgeRejected, "Second pledge was not rejected by evaluator.");
+  const events = (await context.registry.listEvents()).filter(event => event.invoiceKey === run.invoiceKey);
+  requireThat(events.length === 2 && events[0].kind === "registered" && events[1].kind === "pledged" &&
+    events[0].txId === run.operations.register?.tx.txId && events[1].txId === contest.winner.txId &&
+    events.every(event => event.txId !== contest.competitor.txId), "Competing pledge history mismatch.");
+  return { winner: contest.winner.txId, loser: contest.competitor.txId, stale: true,
+    secondPledgeEvaluation: "script-rejected", history: events.map(event => event.kind) };
+}
 export function authorizeLifecycle(run: LifecycleRun, operation: Operation, live: string | undefined,
   execute: boolean, approvedTx: string | undefined, approvedHash: string | undefined) {
   const plan = run.operations[operation];
