@@ -188,3 +188,23 @@ Validator hash and blueprint checksum match the reviewed identities.
 The live read-only command has not been run; acceptance remains pending
 Scenario D evaluation by the developer. No negative candidate was signed or
 submitted, and pre-existing staging was preserved.
+
+## Phase 7.7 consolidated acceptance
+
+Added read-only `preprod:lifecycle acceptance check` with explicit JSON
+configuration, one authenticated history scan, current-state comparisons and
+fourteen expected confirmations across five existing scenarios. See the
+Cardano package README for exact configuration and command. No plans or
+confirmed artifacts are written. Phase 7.6 Default/Close unrelated-lender
+checks are live verified from developer-supplied logs; these representative
+checks are distinguished from offline Aiken/Scalus coverage and fresh read
+verification. Provider failure is incomplete acceptance, never a pass.
+Fresh consolidated live read verification remains pending developer execution.
+
+Phase 7.7 validation: 103/103 Cardano tests, 67/67 Aiken checks, 10/10 API
+and 12/12 frontend tests passed. Required builds, typecheck, format, lint and
+CLI syntax checks passed. Existing evidence configuration was loaded successfully
+in an offline transport test, with an intentionally unavailable provider
+correctly yielding incomplete. No provider credentials are exported here, so
+fresh consolidated ledger verification remains pending. No plans, wallets or
+confirmed evidence were modified; pre-existing staging was preserved.

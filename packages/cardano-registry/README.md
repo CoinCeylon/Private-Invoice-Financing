@@ -1023,3 +1023,109 @@ signers, supplier-only registration, unchanged state/evidence, provider-failure
 classification, unexpected success failure and zero submissions. Existing
 Phase 6C diagnostics continue to cover structured Ogmios errors. Transport,
 rate limits and unavailable inputs are never counted as validator rejection.
+
+## Phase 7.7 consolidated acceptance
+
+One read-only command checks five explicitly selected scenarios and all fourteen
+confirmed transactions. It loads confirmed lifecycle plans without mutation,
+validates legacy recovery plan/journal identity, reconstructs registry history
+once using the existing authenticated anchored reader, then compares current
+records and each confirmation with the expected datum, UTxO, kind and slot.
+Provider failures and missing or invalid evidence return incomplete; state or
+history mismatches return failed. Only complete verification returns passed.
+The command has no builders, signing, submission or plan-generation path.
+
+Save this configuration as `.cardano-wallets/acceptance.json` (ignored by Git):
+
+```json
+{
+  "version": 1,
+  "lifecycle": [
+    {
+      "name": "A",
+      "manifest": ".cardano-wallets/runs/lifecycle-a57d943345ec4515785d4af267ad99f3.json",
+      "operations": [
+        "register",
+        "amend",
+        "pledge",
+        "default",
+        "close"
+      ],
+      "excludedTransactions": []
+    },
+    {
+      "name": "B",
+      "manifest": ".cardano-wallets/runs/lifecycle-6a3284cf33d4229571e31d9195fc8d15.json",
+      "operations": [
+        "register",
+        "pledge",
+        "close"
+      ],
+      "excludedTransactions": []
+    },
+    {
+      "name": "C",
+      "manifest": ".cardano-wallets/runs/lifecycle-d62ad8945fecf1cfb63a1b0e22d0c825.json",
+      "operations": [
+        "register",
+        "cancel"
+      ],
+      "excludedTransactions": []
+    },
+    {
+      "name": "D",
+      "manifest": ".cardano-wallets/runs/lifecycle-290f75a4ee455a7e12c0b612ea6c7938.json",
+      "operations": [
+        "register",
+        "pledge"
+      ],
+      "excludedTransactions": [
+        "86b0f90b37e2738b44eb3608fb284beb5c63ea1a113fc55ef674ba010100dada"
+      ]
+    }
+  ],
+  "legacy": {
+    "manifest": ".cardano-wallets/runs/2026-12-05T09-21-19-845Z-207d4466.json",
+    "recoveryPlan": ".cardano-wallets/runs/pledge-recovery-2026-12-06T08-55-10-536Z-9d969089.json",
+    "recoveryJournal": ".cardano-wallets/runs/pledge-recovery-2026-12-06T08-55-10-536Z-9d969089.json.journal.json",
+    "registrationSlot": 140779312,
+    "pledgeSlot": 140864502
+  }
+}
+```
+
+With existing provider credentials exported, run from repository root:
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+export CARDANO_ACCEPTANCE_CONFIG="$PWD/.cardano-wallets/acceptance.json"
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle acceptance check
+```
+
+No arbitrary manifest discovery or unused-plan execution occurs. Expected
+commitments/participants come from validated local evidence, never from a
+silently adopted current ledger response. Failed and unsigned transaction IDs
+are excluded from the authenticated histories. No output artifact is written;
+stdout contains the structured result and non-passing status sets a failure
+exit code. Current records use fresh authenticated reads. The history scan is
+anchored, but it is not an atomic snapshot with later current-state queries;
+P2 must reconcile rollbacks, process complete slot groups and persist durable
+idempotency. Existing event tests cover pagination, same-slot ordering,
+exclusive cursors and malformed/ambiguous history. The shared event model is
+unchanged.
+
+Security provenance: Phase 6C sequential pledge rejection, Phase 7.5 controlled
+winner/stale-loser and Phase 7.6 Default/Close unrelated-lender rejection reuse
+developer-supplied live logs. They are not freshly re-evaluated by acceptance.
+The Phase 7.6 default control/candidate IDs are
+`9897b8d71e1bdf1b6b6fffd5b1e4f323be17fa913dc9d40e5427b2f1a3b1a395` /
+`99933f233facbcf813cb0e78d43444bcc4f46868d88ed947602804a5b23f3db9`;
+close control/candidate IDs are
+`c29b0fbd99a31af6c567a8db27cde56a7e00864599bda4ce6aeeb4898ed261fe` /
+`a2b4533067a4580133909d4773fc83f7974fee1e2f9289ff62d380a47a07acab`.
+Both were reported Ogmios script-rejected, context validated, state unchanged,
+unsigned and unsubmitted. These representative cases are live verified;
+remaining combinations use the documented Aiken/Scalus coverage. Simulated
+ledger conflicts and local locking do not establish distributed invoice
+uniqueness. No negative evaluations are repeated by the final command.

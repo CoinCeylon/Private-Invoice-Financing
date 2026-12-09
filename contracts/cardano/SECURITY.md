@@ -534,3 +534,15 @@ signers, supplier-only registration, unchanged state/evidence, provider-failure
 classification, unexpected success failure and zero submissions. Existing
 Phase 6C diagnostics continue to cover structured Ogmios errors. Transport,
 rate limits and unavailable inputs are never counted as validator rejection.
+
+## Phase 7.7 consolidated acceptance
+
+Added read-only `preprod:lifecycle acceptance check` with explicit JSON
+configuration, one authenticated history scan, current-state comparisons and
+fourteen expected confirmations across five existing scenarios. See the
+Cardano package README for exact configuration and command. No plans or
+confirmed artifacts are written. Phase 7.6 Default/Close unrelated-lender
+checks are live verified from developer-supplied logs; these representative
+checks are distinguished from offline Aiken/Scalus coverage and fresh read
+verification. Provider failure is incomplete acceptance, never a pass.
+Fresh consolidated live read verification remains pending developer execution.

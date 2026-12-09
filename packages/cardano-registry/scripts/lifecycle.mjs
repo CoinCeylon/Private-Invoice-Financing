@@ -1,11 +1,22 @@
 import { providerFromEnvironment } from "../dist/provider.js";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { runAcceptance } from "./acceptance.mjs";
 import { createRegistry } from "../dist/registry.js";
 import { newLifecycle, lifecycleFile, readLifecycle, withLifecycleLock, atomicLifecycleWrite,
   validateRun, planLifecycle, executeLifecycle, verifyLifecycle, competingPledge, verifyCompetingPledge, securityCheck } from "../dist/lifecycle.js";
 
 export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity, loadMnemonics, signersFrom }) {
   const [action, ...args] = process.argv.slice(3);
+  if (action === "acceptance") {
+    if (args.length !== 1 || args[0] !== "check" || process.env.CARDANO_LIVE_TEST !== "false")
+      throw new Error("Use acceptance check with CARDANO_LIVE_TEST=false.");
+    requirePreprod(false);
+    const { script, checksum } = await blueprintIdentity();
+    const provider = providerFromEnvironment(process.env);
+    return runAcceptance({ script, checksum, providerName: process.env.CARDANO_PROVIDER,
+      provider, registry: createRegistry(script, provider) }, path.resolve(RUN_DIR, "../.."));
+  }
   const operation = action === "status" ? undefined : args.shift();
   if (!["plan", "execute", "verify", "status", "contest", "security"].includes(action) ||
       action === "security" && operation !== "check" ||
