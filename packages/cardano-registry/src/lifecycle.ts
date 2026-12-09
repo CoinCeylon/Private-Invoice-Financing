@@ -218,6 +218,49 @@ export function validateLifecycleTx(run: LifecycleRun, plan: LifecyclePlan, scri
 export interface LifecycleContext {
   script: RegistryScript; checksum: string; providerName: string; provider: RegistryProvider; registry: CardanoRegistry;
 }
+
+/** Bounded unsigned signer probes. No lifecycle plan is installed or approved. */
+export async function securityCheck(context: LifecycleContext, run: LifecycleRun) {
+  validateRun(run, context.script, context.checksum, context.providerName);
+  requireThat(context.provider.evaluatorName === "ogmios", "Security checks require the Ogmios evaluator.");
+  const before = await context.registry.getEntry(run.invoiceKey);
+  requireThat(before?.state === "Pledged" && run.verification.pledge?.utxoRef === before.utxoRef &&
+    encodeDatum(before) === encodeDatum(lifecycleDatum(run, "pledge")), "Expected confirmed authenticated Pledged predecessor.");
+  const results = [];
+  for (const operation of ["default", "close"] as const) {
+    const tx = operation === "default" ? await context.registry.markDefaulted(run.invoiceKey) : await context.registry.close(run.invoiceKey);
+    const parameters = await context.provider.parameters();
+    const inputs = await lifecycleInputs(context.provider, tx);
+    const plan: LifecyclePlan = { operation, tx, predecessor: before, parametersHash: lifecycleHash(parameters),
+      planHash: "", status: "planned", history: [] };
+    validateLifecycleTx(run, plan, context.script, inputs, parameters);
+    await context.provider.evaluate(tx.cbor, inputs);
+    const control = cst.deserializeTx(tx.cbor).toCore();
+    const candidate = cst.Transaction.fromCore({ ...control, body: { ...control.body,
+      requiredExtraSignatures: [run.signers.buyer as never] } }).toCbor();
+    const decoded = cst.deserializeTx(candidate).toCore();
+    requireThat(cst.Transaction.fromCore({ ...decoded, body: { ...decoded.body,
+      requiredExtraSignatures: control.body.requiredExtraSignatures } }).toCbor() === tx.cbor &&
+      candidate.length === tx.cbor.length && run.signers.buyer !== before.lender,
+      "Unauthorized candidate changed more than signer context.");
+    let rejected = false;
+    try { await context.provider.evaluate(candidate, inputs); }
+    catch (error) {
+      if ((error as { code?: string }).code !== "script-rejected") throw error;
+      rejected = true;
+    }
+    requireThat(rejected, "Security acceptance FAILED: unauthorized candidate evaluated successfully.");
+    const after = await context.registry.getEntry(run.invoiceKey);
+    requireThat(canonical(after) === canonical(before), "Registry state changed during security evaluation.");
+    results.push({ caseId: `${operation}-unrelated-lender`, operation, sourceState: before.state,
+      successorState: operation === "default" ? "Defaulted" : "Closed", predecessor: before.utxoRef,
+      expectedSigners: tx.requiredSigners, actualSigners: [run.signers.buyer], controlTxId: tx.txId,
+      candidateTxId: resolveTxHash(candidate), backend: context.provider.evaluatorName,
+      expected: "script-rejected", actual: "script-rejected", contextValidated: true,
+      unchanged: true, signed: false, submitted: false });
+  }
+  return { kind: "security-check", version: 1, runId: run.runId, invoiceKey: run.invoiceKey, results };
+}
 async function currentPredecessor(context: LifecycleContext, run: LifecycleRun, operation: Operation) {
   const entry = await context.registry.getEntry(run.invoiceKey);
   if (operation === "register") { requireThat(entry === null, "Invoice already exists."); return null; }

@@ -169,3 +169,22 @@ tests pass; frontend build, 12/12 tests and lint pass. CLI syntax and Git
 whitespace checks pass. Three prior live manifests validate with unchanged
 confirmed plans. Validator hash and blueprint checksum match the reviewed
 identities. Live Scenario D remains pending developer execution.
+
+## Phase 7.6 — local authorization acceptance
+
+Phase 7.5 is live verified per supplied Scenario D evidence. Added a bounded,
+read-only lifecycle `security check` for Default and Close with unrelated lender
+context, using valid controls and the existing builder/evaluator. No operation
+plans or confirmed evidence are modified. Authorization and prohibited-state
+coverage matrices are in the Cardano README and SECURITY.md. Existing Aiken
+matrix/signer tests are reused; focused Scalus tests cover context mutation and
+failure classification. Phase 7.6 live negative acceptance remains pending.
+
+Phase 7.6 local validation: Cardano typecheck/build and 100/100 tests pass
+(97 existing plus three focused acceptance tests); Aiken format/check/build
+and 67/67 checks pass; shared/API builds and 10/10 API tests pass; frontend
+build, 12/12 tests and lint pass. CLI syntax and whitespace checks pass.
+Validator hash and blueprint checksum match the reviewed identities.
+The live read-only command has not been run; acceptance remains pending
+Scenario D evaluation by the developer. No negative candidate was signed or
+submitted, and pre-existing staging was preserved.

@@ -2,12 +2,13 @@ import { providerFromEnvironment } from "../dist/provider.js";
 import { readFile } from "node:fs/promises";
 import { createRegistry } from "../dist/registry.js";
 import { newLifecycle, lifecycleFile, readLifecycle, withLifecycleLock, atomicLifecycleWrite,
-  validateRun, planLifecycle, executeLifecycle, verifyLifecycle, competingPledge, verifyCompetingPledge } from "../dist/lifecycle.js";
+  validateRun, planLifecycle, executeLifecycle, verifyLifecycle, competingPledge, verifyCompetingPledge, securityCheck } from "../dist/lifecycle.js";
 
 export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity, loadMnemonics, signersFrom }) {
   const [action, ...args] = process.argv.slice(3);
   const operation = action === "status" ? undefined : args.shift();
-  if (!["plan", "execute", "verify", "status", "contest"].includes(action) ||
+  if (!["plan", "execute", "verify", "status", "contest", "security"].includes(action) ||
+      action === "security" && operation !== "check" ||
       action === "contest" && !["prepare", "check"].includes(operation) ||
       ["plan", "execute", "verify"].includes(action) && !["register", "amend", "pledge", "default", "close", "cancel"].includes(operation)) {
     throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend|pledge|default|close|cancel>, lifecycle contest <prepare|check>, or lifecycle status");
@@ -24,6 +25,7 @@ export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity,
     } else throw new Error("Invalid execution approval argument.");
   }
   requirePreprod(action === "execute");
+  if (action === "security" && process.env.CARDANO_LIVE_TEST !== "false") throw new Error("Security checks require CARDANO_LIVE_TEST=false.");
   const { script, checksum } = await blueprintIdentity();
   const provider = providerFromEnvironment(process.env);
   const context = { script, checksum, providerName: process.env.CARDANO_PROVIDER ?? "blockfrost",
@@ -45,6 +47,8 @@ export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity,
     if (action === "plan") {
       result = await planLifecycle(context, run, operation);
       await atomicLifecycleWrite(file, run, fresh);
+    } else if (action === "security") {
+      result = await securityCheck(context, run);
     } else if (action === "contest") {
       const artifact = file.replace(/\.json$/, "-contest.json");
       if (operation === "prepare") {

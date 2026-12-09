@@ -464,3 +464,73 @@ Local locking is not distributed concurrency control. Cardano UTxO consumption
 is scoped to one output and does not establish global invoice uniqueness. P2
 must provide canonical identities, durable reservations, idempotency and
 rollback-aware processing. Phase 7.5 live acceptance remains pending.
+
+## Phase 7.6 security acceptance
+
+Phase 7.5 is developer reported live verified: Scenario D retains the confirmed
+Pledged output, the original competitor is stale, and a second pledge was
+script-rejected with registered → pledged history. Its contest artifact and all
+prior confirmed manifests are preserved.
+
+The read-only `security check` command operates on Scenario D. For Default and
+Close it builds a valid unsigned control with the existing builder, checks
+current authenticated inputs, minimum ADA, value/token conservation, reviewed
+script, redeemer pointer, fees and required signers, then evaluates the control.
+It constructs the unauthorized candidate by replacing only the script-visible
+required lender with the buyer key. Restoring that field must reproduce the
+control CBOR exactly and candidate size must be unchanged. Omitting a witness
+alone is not used as authorization evidence. An evaluator `script-rejected`
+outcome is required. Provider failures remain incomplete acceptance; unexpected
+success fails the sequence. Every accepted case re-queries unchanged current
+state. No signing, submission, execution approval or manifest update is exposed.
+
+Run from the repository root with existing provider credentials exported:
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+export CARDANO_LIFECYCLE_MANIFEST="$PWD/.cardano-wallets/runs/lifecycle-290f75a4ee455a7e12c0b612ea6c7938.json"
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle security check
+```
+
+The output records case, operation/source/successor, predecessor, expected and
+actual script-visible signers, control/candidate IDs, evaluator backend,
+rejection category, context validation and unchanged-state checks. No precise
+validator predicate is claimed from unavailable traces. Diagnostics are printed
+separately; confirmed evidence and contest files are never overwritten. No live
+negative evaluation was run during implementation. Phase 7.6 live acceptance
+remains pending this developer command.
+
+### Authorization coverage
+
+| Operation | Negative cases | Validator evidence |
+| --- | --- | --- |
+| Register | Missing buyer; supplier only | Existing `validator_registration_requires_buyer_signature`; new supplier-only Scalus test |
+| Amend | Missing buyer/supplier; unrelated replacement | Existing `validator_requires_each_signer_for_every_transition` |
+| Pledge | Missing supplier/proposed lender; unrelated lender | Same per-transition signer test |
+| MarkDefaulted | Missing or unrelated recorded lender | Same signer test; new controlled Scalus comparison; live command prepared |
+| Close from Pledged or Defaulted | Missing or unrelated recorded lender | Same signer test includes both Close rows; new Pledged comparison; live command prepared |
+| Cancel | Missing buyer or supplier | Same signer test and `cancel_requires_buyer_and_supplier` |
+
+Extra signatures are not prohibited: existing
+`audit_overlapping_roles_and_duplicate_signer_entries` and
+`audit_registration_allows_unrelated_mint_output_and_signer` preserve the frozen
+semantics. The new CLI evaluates representative live cases, not every offline
+matrix row.
+
+### Prohibited-transition coverage
+
+| Source | Rejected actions | Existing actual validator evidence |
+| --- | --- | --- |
+| Available | MarkDefaulted, Close | `audit_exact_spending_state_matrix` |
+| Pledged | Amend, repeated Pledge, Cancel | Same matrix plus Phase 6C/7.5 sequential pledge evidence |
+| Defaulted | Amend, Pledge, Cancel | Same matrix |
+| Closed | Amend, Pledge, MarkDefaulted, Close, Cancel | Same matrix |
+| Cancelled | Amend, Pledge, MarkDefaulted, Close, Cancel | Same matrix |
+
+The matrix runs through the reviewed Aiken spending handler, rather than a CLI
+guard. Scalus tests add valid-control comparisons, unrelated script-visible
+signers, supplier-only registration, unchanged state/evidence, provider-failure
+classification, unexpected success failure and zero submissions. Existing
+Phase 6C diagnostics continue to cover structured Ogmios errors. Transport,
+rate limits and unavailable inputs are never counted as validator rejection.

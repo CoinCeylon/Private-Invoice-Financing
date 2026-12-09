@@ -15,7 +15,7 @@ import { decodeCstOutput } from "./ledgerDiagnostics.js";
 import type { RegistryProvider } from "./provider.js";
 import { newLifecycle, planLifecycle, executeLifecycle, verifyLifecycle, authorizeLifecycle,
   validateRun, PROTECTED_INVOICE, lifecycleDatum, atomicLifecycleWrite, withLifecycleLock,
-  lifecycleFile, validateLifecycleTx, competingPledge, verifyCompetingPledge, lifecycleInputs } from "./lifecycle.js";
+  lifecycleFile, validateLifecycleTx, competingPledge, verifyCompetingPledge, lifecycleInputs, securityCheck } from "./lifecycle.js";
 
 const script = loadBlueprint();
 async function fixture() {
@@ -324,4 +324,50 @@ test("two independently evaluated pledge candidates share one Available input; e
     }
     assert.equal(f.posts(), 0);
   }
+});
+
+
+test("security checks compare valid controls with unrelated script-visible lender and preserve evidence", async () => {
+  const f = await fixture();
+  for (const op of ["register", "pledge"] as const) {
+    await planLifecycle(f.context, f.run, op); f.confirm(op); await verifyLifecycle(f.context, f.run, op);
+  }
+  const original = JSON.stringify(f.run);
+  const result = await securityCheck(f.context, f.run);
+  assert.equal(result.results.length, 2);
+  assert.ok(result.results.every(row => row.actual === "script-rejected" && row.contextValidated && row.unchanged));
+  assert.equal(JSON.stringify(f.run), original);
+  assert.equal(f.posts(), 0);
+});
+
+test("security checks fail closed on provider failure and unexpected evaluation success", async () => {
+  for (const failure of [true, false]) {
+    const f = await fixture();
+    for (const op of ["register", "pledge"] as const) {
+      await planLifecycle(f.context, f.run, op); f.confirm(op); await verifyLifecycle(f.context, f.run, op);
+    }
+    const evaluate = f.context.provider.evaluate;
+    f.context.provider.evaluate = async (cbor, inputs) => {
+      const core = cst.deserializeTx(cbor).body().toCore();
+      if (core.requiredExtraSignatures?.includes(f.run.signers.buyer as never)) {
+        if (failure) throw new RegistryError("provider-unavailable", "simulated rate limit");
+        return [{ tag: "SPEND", index: 0, budget: { mem: 1, steps: 1 } }];
+      }
+      return evaluate(cbor, inputs);
+    };
+    await assert.rejects(securityCheck(f.context, f.run), failure ? /rate limit/ : /evaluated successfully/);
+    assert.equal(f.posts(), 0);
+  }
+});
+
+test("registration supplier-only script-visible authorization is rejected by Scalus", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register");
+  const tx = f.run.operations.register!.tx;
+  const core = cst.deserializeTx(tx.cbor).toCore();
+  const candidate = cst.Transaction.fromCore({ ...core, body: { ...core.body,
+    requiredExtraSignatures: [f.run.signers.supplier as never] } }).toCbor();
+  const inputs = await lifecycleInputs(f.context.provider, tx);
+  await assert.rejects(f.context.provider.evaluate(candidate, inputs), { code: "script-rejected" });
+  assert.equal(f.posts(), 0);
 });
