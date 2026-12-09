@@ -128,3 +128,22 @@ whitespace checks pass. Existing Scenario A manifest validates against unchanged
 plan hashes, with register/amend/pledge/default still confirmed. Reviewed
 validator hash and blueprint SHA-256 match the required values. Live closure
 acceptance for Scenario A and Scenario B remains pending developer execution.
+
+## P3 Phase 7.4 — cancellation harness implemented; live acceptance pending
+
+Both Phase 7.3 closure scenarios are developer reported as live verified:
+Scenario A ended Closed v1 with five verified events; Scenario B ended Closed
+v0 with registered → pledged → closed. The existing manifests and Phase 6C
+evidence remain untouched. Phase 7.4 extends the same lifecycle command with
+Cancel from confirmed Available v0 or v1, reusing the existing builder and
+execution safeguards. A fresh separate run is required for live acceptance.
+The Cardano package README has exact developer commands. No live transaction
+was signed or submitted during implementation.
+
+Local Phase 7.4 validation (9 Dec 2026): Cardano typecheck/build and 96/96
+tests passed (93 baseline plus three cancellation tests); Aiken format/check/build
+and 67/67 checks passed; shared/API build and 10/10 API tests passed; frontend
+build, 12/12 tests and lint passed. CLI syntax and Git whitespace checks passed.
+Both existing closure manifests validate with all prior operations confirmed and
+unchanged plan hashes. Reviewed validator hash and blueprint checksum match.
+The new cancellation run has not been created or submitted live.

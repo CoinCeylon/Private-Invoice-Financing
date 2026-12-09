@@ -7,8 +7,8 @@ export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity,
   const [action, ...args] = process.argv.slice(3);
   const operation = action === "status" ? undefined : args.shift();
   if (!["plan", "execute", "verify", "status"].includes(action) ||
-      action !== "status" && !["register", "amend", "pledge", "default", "close"].includes(operation)) {
-    throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend|pledge|default|close>, or lifecycle status");
+      action !== "status" && !["register", "amend", "pledge", "default", "close", "cancel"].includes(operation)) {
+    throw new Error("Usage: lifecycle <plan|execute|verify> <register|amend|pledge|default|close|cancel>, or lifecycle status");
   }
   const approval = { live: process.env.CARDANO_LIVE_TEST, execute: false };
   const seen = new Set();
@@ -47,7 +47,7 @@ export async function runLifecycle({ RUN_DIR, requirePreprod, blueprintIdentity,
       result = await executeLifecycle(context, run, operation, approval,
         async () => Object.values(await signersFrom(await loadMnemonics())), persist);
     } else {
-      const selected = operation ?? (["default", "pledge", "amend", "register"].find(op => run.operations[op]) ?? "register");
+      const selected = operation ?? (["cancel", "close", "default", "pledge", "amend", "register"].find(op => run.operations[op]) ?? "register");
       result = await verifyLifecycle(context, run, selected);
       if (result.confirmed) await persist();
     }

@@ -434,3 +434,16 @@ Local harness tests cover both permitted predecessor paths, exact approved
 body checks, historical event continuity and unresolved-operation guards.
 Financial settlement remains an external integration requirement. Live closure
 acceptance for both scenarios remains pending.
+
+## Phase 7.4 cancellation harness
+
+The lifecycle CLI now plans Cancel only from a confirmed current Available
+output. It requires buyer and supplier, preserves identity, commitment,
+version, no lender and the registry token in a terminal Cancelled output.
+Unresolved amendment and any financing/closure operation block planning.
+Aiken's `cancel_requires_buyer_and_supplier`, `cancel_rejects_pledged_source`,
+`terminal_state_cannot_transition` and `audit_exact_spending_state_matrix`
+are validator evidence for authorization, invalid sources and terminal states.
+The harness tests separately cover exact predecessor, plan approval and actual
+historical verification. The developer reported live verification of both
+Phase 7.3 closure scenarios. Phase 7.4 live acceptance remains pending.

@@ -852,3 +852,48 @@ verification/status to reconcile the same approved transaction. Scenario B
 expects registered → pledged → closed, with version 0 throughout; Scenario A
 expects registered → amended → pledged → defaulted → closed, with version 1
 at closure. Local tests cover both paths; live acceptance remains pending.
+
+## Phase 7.4 cancellation acceptance
+
+`cancel` uses the existing Cancel builder and lifecycle approval, signing,
+submission-intent, locking and verification functions. It accepts only the
+current authenticated Available output after verified registration or amendment.
+An unresolved amendment or any pledge/default/closure plan blocks cancellation.
+The successor preserves the current commitment, version, invoice identity,
+buyer and supplier, holds no lender, and retains exactly one registry token and
+minimum ADA. Buyer and supplier authorize the transaction. Cancelled is a
+terminal registry output, not a refund or token redemption. The reviewed Aiken
+`cancel_requires_buyer_and_supplier`, `cancel_rejects_pledged_source`,
+`terminal_state_cannot_transition` and `audit_exact_spending_state_matrix`
+tests cover signature, invalid predecessor and terminal rules at the validator
+boundary. CLI guards are separate from that on-chain enforcement.
+
+Phase 7.3 Scenario A and B closures were live verified by the developer. For
+Phase 7.4, use a fresh separate manifest and the existing funded demo wallets.
+Export existing Demeter and Ogmios credentials before starting; the root `.env`
+is not automatically loaded. Run from the repository root with pnpm 12.21.0:
+
+```bash
+export CARDANO_NETWORK=preprod CARDANO_PROVIDER=demeter CARDANO_EVALUATOR=ogmios
+export CARDANO_LIVE_TEST=false
+unset CARDANO_LIFECYCLE_MANIFEST
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan register
+# Replace <printed-id> with the new manifest filename from the plan output.
+export CARDANO_LIFECYCLE_MANIFEST="$PWD/.cardano-wallets/runs/lifecycle-<printed-id>.json"
+# Review the exact registration transaction ID and plan hash before approval.
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute register --execute --approve-tx <reviewed-register-tx-id> --approve-plan <reviewed-register-plan-hash>
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify register
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle plan cancel
+# Review the distinct cancellation transaction ID and plan hash before approval.
+CARDANO_LIVE_TEST=true pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle execute cancel --execute --approve-tx <reviewed-cancel-tx-id> --approve-plan <reviewed-cancel-plan-hash>
+CARDANO_LIVE_TEST=false pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle verify cancel
+pnpm --filter @invoice-veil/cardano-registry preprod:lifecycle status
+```
+
+The acceptance history is registered → cancelled, with Available v0 becoming
+Cancelled v0. A separately amended Available v1 can also become Cancelled v1.
+Verification requires the indexed valid transaction, consumed predecessor,
+authenticated terminal output, singleton token, minimum ADA and complete actual
+history. A missing or rate-limited verification response never authorizes
+resubmission; reconcile the same approved transaction. Phase 7.4 live
+confirmation remains pending.

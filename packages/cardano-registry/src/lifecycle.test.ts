@@ -47,7 +47,7 @@ async function fixture() {
   const context = { script, checksum: "checksum", providerName: "demeter", provider, registry: createRegistry(script, provider) };
   const events: Awaited<ReturnType<typeof context.registry.listEvents>> = [];
   return { run, context, signers, funds, posts: () => posts, stale: () => { stale = true; },
-    confirm: (operation: "register" | "amend" | "pledge" | "default" | "close") => {
+    confirm: (operation: "register" | "amend" | "pledge" | "default" | "close" | "cancel") => {
       const plan = run.operations[operation]!;
       const outputs = cst.deserializeTx(plan.tx.cbor).body().outputs().map((output, outputIndex) => {
         const decoded = decodeCstOutput(output, DEFAULT_PROTOCOL_PARAMETERS.coinsPerUtxoSize);
@@ -57,12 +57,12 @@ async function fixture() {
       });
       const inputs = [...funds, ...(source ? [source] : [])].map(row => ({ ...row, collateral: false, reference: false }));
       source = outputs.find(row => row.output.address === script.address)!;
-      const slot = ["register", "amend", "pledge", "default", "close"].indexOf(operation) * 10 + 10;
+      const slot = ["register", "amend", "pledge", "default", "close", "cancel"].indexOf(operation) * 10 + 10;
       provider.fetchTransaction = async () => ({ txHash: plan.tx.txId, slot, validContract: true,
         txIndex: 0, blockHeight: slot, blockTime: slot, blockHash: "99".repeat(32) });
       provider.fetchTransactionIO = async () => ({ hash: plan.tx.txId, inputs, outputs });
       provider.fetchTransactionCbor = async () => plan.tx.cbor;
-      events.push({ kind: ({ register: "registered", amend: "amended", pledge: "pledged", default: "defaulted", close: "closed" } as const)[operation], invoiceKey: run.invoiceKey,
+      events.push({ kind: ({ register: "registered", amend: "amended", pledge: "pledged", default: "defaulted", close: "closed", cancel: "cancelled" } as const)[operation], invoiceKey: run.invoiceKey,
         txId: plan.tx.txId, slot, blockTime: new Date(slot * 1000).toISOString(),
         entry: { ...lifecycleDatum(run, operation), utxoRef: plan.tx.txId + "#0" } });
       context.registry.listEvents = async (after = -1) => events.filter(event => event.slot > after);
@@ -236,5 +236,50 @@ test("unresolved amendment and default cannot be bypassed", async () => {
   await planLifecycle(b.context, b.run, "pledge"); b.confirm("pledge"); await verifyLifecycle(b.context, b.run, "pledge");
   await planLifecycle(b.context, b.run, "default");
   await assert.rejects(planLifecycle(b.context, b.run, "close"), /Unresolved default/);
+  assert.equal(a.posts() + b.posts(), 0);
+});
+
+
+test("fresh Available v0 cancels to terminal v0 with authenticated history", async () => {
+  const f = await fixture();
+  await planLifecycle(f.context, f.run, "register"); f.confirm("register"); await verifyLifecycle(f.context, f.run, "register");
+  const oldHash = f.run.operations.register!.planHash;
+  await planLifecycle(f.context, f.run, "cancel");
+  assert.deepEqual(f.run.operations.cancel!.tx.requiredSigners, [f.run.signers.buyer, f.run.signers.supplier]);
+  assert.equal(f.run.operations.cancel!.predecessor?.utxoRef, f.run.verification.register!.utxoRef);
+  assert.equal(lifecycleDatum(f.run, "cancel").version, 0);
+  assert.equal(lifecycleDatum(f.run, "cancel").commitment, f.run.originalCommitment);
+  assert.equal(lifecycleDatum(f.run, "cancel").lender, null);
+  assert.equal(f.run.operations.register!.planHash, oldHash);
+  f.confirm("cancel"); await verifyLifecycle(f.context, f.run, "cancel");
+  assert.deepEqual(f.run.verification.cancel!.events, ["registered", "cancelled"]);
+  assert.equal(f.run.expected.state, "Cancelled");
+  assert.equal(f.posts(), 0);
+  await assert.rejects(planLifecycle(f.context, f.run, "cancel"), /replanned/);
+});
+
+test("amended Available v1 cancellation preserves the approved commitment and version", async () => {
+  const f = await fixture();
+  for (const operation of ["register", "amend"] as const) {
+    await planLifecycle(f.context, f.run, operation); f.confirm(operation); await verifyLifecycle(f.context, f.run, operation);
+  }
+  await planLifecycle(f.context, f.run, "cancel");
+  assert.equal(f.run.operations.cancel!.predecessor?.utxoRef, f.run.verification.amend!.utxoRef);
+  assert.equal(lifecycleDatum(f.run, "cancel").version, 1);
+  assert.equal(lifecycleDatum(f.run, "cancel").commitment, f.run.updatedCommitment);
+  f.confirm("cancel"); await verifyLifecycle(f.context, f.run, "cancel");
+  assert.deepEqual(f.run.verification.cancel!.events, ["registered", "amended", "cancelled"]);
+  assert.equal(f.posts(), 0);
+});
+
+test("unresolved amendment or pledge and stale predecessor block cancellation", async () => {
+  const a = await fixture();
+  await planLifecycle(a.context, a.run, "register"); a.confirm("register"); await verifyLifecycle(a.context, a.run, "register");
+  await planLifecycle(a.context, a.run, "amend");
+  await assert.rejects(planLifecycle(a.context, a.run, "cancel"), /Unresolved amendment/);
+  const b = await fixture();
+  await planLifecycle(b.context, b.run, "register"); b.confirm("register"); await verifyLifecycle(b.context, b.run, "register");
+  await planLifecycle(b.context, b.run, "pledge");
+  await assert.rejects(planLifecycle(b.context, b.run, "cancel"), /blocks cancellation/);
   assert.equal(a.posts() + b.posts(), 0);
 });
