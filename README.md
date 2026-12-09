@@ -150,6 +150,27 @@ With Lender B, the supplier would get only LKR 84,000 now and pay a LKR 3,600 fe
 | Cardano smart contract  | Aiken + Mesh                          |
 | Midnight smart contract | Compact + Midnight.js                 |
 
+### Versions
+
+Everyone uses the same versions: the dev container and the Dockerfiles pin them. Exact versions of every
+npm package are in `pnpm-lock.yaml`.
+
+| Tool                                | Version                                       | Pinned in                                          |
+| ----------------------------------- | --------------------------------------------- | -------------------------------------------------- |
+| Node.js                             | 22.23.5                                       | `.devcontainer/Dockerfile`, `apps/*/Dockerfile`    |
+| pnpm                                | 12.21.0                                       | `package.json` (`packageManager`)                  |
+| TypeScript                          | 5.9.3 (API, shared), 7.0.2 (web)              | each `package.json`                                |
+| React, Vite, Vitest                 | 19.3.1, 8.3.8, 5.1.1                          | `apps/web/package.json`                            |
+| Express, Prisma                     | 5.3.0, 7.10.1                                 | `apps/api/package.json`                            |
+| PostgreSQL                          | 16                                            | `docker-compose.yml`                               |
+| Python                              | 3.12.16 (dev container), 3.12 (service image) | `.devcontainer/Dockerfile`, `services/extraction/Dockerfile` |
+| FastAPI, pdfplumber, pytesseract    | 0.165.0, 0.11.11, 0.3.13                      | `services/extraction/requirements.txt`             |
+| Tesseract OCR                       | Debian Bookworm package                       | `.devcontainer/Dockerfile`                         |
+| Aiken                               | v1.1.24                                       | `.devcontainer/Dockerfile`                         |
+| Compact compiler, Compact CLI       | 0.36.1, 0.5.1                                 | `.devcontainer/Dockerfile`                         |
+| Midnight proof server               | 9.0.2                                         | `.env` (`PROOF_SERVER_VERSION`)                    |
+| Caddy (serves the built web app)    | 2.10                                          | `apps/web/Dockerfile`                              |
+
 ## Folders
 
 ```
@@ -224,7 +245,7 @@ Terminal 1:
 pnpm --filter api dev
 ```
 
-Check http://localhost:4000/health. It should show `"database":"connected"`.
+Check http://localhost:4000/health. It should show `"database":"connected"` and `"chainMode":"fake"`.
 
 Terminal 2:
 
@@ -232,7 +253,10 @@ Terminal 2:
 VITE_INVOICE_API=http pnpm --filter web dev
 ```
 
-The invoice list now comes from PostgreSQL. The other screens still use mock data while we move them to the API one by one.
+Every screen now uses the API: PostgreSQL, the extraction service, and the chains. Until the Cardano and
+Midnight libraries are wired in, `CHAIN_MODE=fake` (the default) runs the whole flow on in-memory stand-ins;
+the API rebuilds them from the database when it restarts. After `db:seed`, restart the API.
+See `apps/api/README.md` for the routes and how the API behaves.
 
 **Read an invoice with the AI**
 
@@ -245,12 +269,28 @@ curl -F file=@services/extraction/samples/invoice_0042.pdf "localhost:4000/extra
 It returns the fields it found, each with a confidence level. The sample invoice says LKR 150,000 on purpose:
 the purchase order says LKR 120,000, and the buyer catches the mistake.
 
+**The built app (Docker images)**
+
+From the repository root, on your machine (not inside the dev container):
+
+```bash
+docker compose --profile app up --build
+```
+
+Open http://localhost:8080. This builds `apps/api/Dockerfile` and `apps/web/Dockerfile` and runs them next to
+PostgreSQL and the extraction service. The API applies the database migrations when it starts; seed the demo data
+from the dev container as above. Stop it with `docker compose --profile app stop api web`.
+
 ### Tests
 
 ```bash
 pnpm --filter web test
 pnpm --filter api test
 ```
+
+Run the API tests inside the dev container: most of them create a throwaway database next to the dev
+database (from `DATABASE_URL`), run the whole workflow against it with the fake chains, and drop it again.
+`pnpm --filter api typecheck` also checks the test files.
 
 The extraction tests need its Python packages once:
 
@@ -269,6 +309,7 @@ pytest -q
 | 4000 | API |
 | 5432 | PostgreSQL |
 | 6300 | Midnight proof server |
+| 8080 | The built app (only with `--profile app`) |
 
 The extraction service is reachable only from inside Docker, through the API.
 If a page does not open, check the **Ports** tab in VS Code.

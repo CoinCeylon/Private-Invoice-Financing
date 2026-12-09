@@ -1,9 +1,72 @@
-// Forwards document uploads to the extraction service (services/extraction).
-// Browsers never call that service directly: the API checks who is asking and how big the upload is first.
+// Talks to the extraction service (services/extraction). Browsers never call that service directly: the API
+// checks who is asking and how big the upload is first.
+// - `createExtractionClient`: what the workflow uses (read an invoice, check it, read a slip).
+// - `extractionRouter`: `POST /extract/invoice`, a pass-through for trying the reader on its own.
 import { Readable } from "node:stream";
 import { Router } from "express";
 import type { Response } from "express";
+import type {
+  CheckRequest, CheckResult, InvoiceExtraction, SlipExtraction, SlipInstruction,
+} from "@invoice-veil/shared";
 import { isDemoRole } from "./demo-organizations.js";
+
+/** A file the API received and stored. */
+export interface UploadedFile {
+  name: string;
+  contentType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
+
+/** `unreadable`: the service could not use this file (4xx). `unavailable`: the service is down or failed. */
+export class ExtractionError extends Error {
+  readonly kind: "unreadable" | "unavailable";
+
+  constructor(kind: "unreadable" | "unavailable", message: string) {
+    super(message);
+    this.name = "ExtractionError";
+    this.kind = kind;
+  }
+}
+
+export interface ExtractionClient {
+  extractInvoice(file: UploadedFile): Promise<InvoiceExtraction>;
+  checkInvoice(request: CheckRequest): Promise<CheckResult>;
+  extractSlip(file: UploadedFile, instruction: SlipInstruction): Promise<SlipExtraction>;
+}
+
+function filePart(file: UploadedFile): FormData {
+  const form = new FormData();
+  form.append("file", new Blob([file.bytes], { type: file.contentType }), file.name);
+  return form;
+}
+
+export function createExtractionClient(extractionUrl: string, requestTimeoutMs = 60_000): ExtractionClient {
+  async function call<T>(path: string, init: RequestInit): Promise<T> {
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(`${extractionUrl}${path}`, { ...init, signal: AbortSignal.timeout(requestTimeoutMs) });
+    } catch {
+      throw new ExtractionError("unavailable", "The extraction service is unavailable.");
+    }
+    if (upstream.ok) return (await upstream.json()) as T;
+    if (clientErrors.has(upstream.status)) {
+      throw new ExtractionError("unreadable", (await errorDetail(upstream)) ?? "The document could not be read.");
+    }
+    throw new ExtractionError("unavailable", `The extraction service answered ${upstream.status}.`);
+  }
+
+  return {
+    extractInvoice: (file) => call("/extract/invoice", { method: "POST", body: filePart(file) }),
+    checkInvoice: (request) => call("/check/invoice", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+    }),
+    extractSlip(file, instruction) {
+      const form = filePart(file);
+      form.append("instruction", JSON.stringify(instruction));
+      return call("/extract/slip", { method: "POST", body: form });
+    },
+  };
+}
 
 /** The extraction service accepts files up to 10 MB; allow a little extra for the multipart headers. */
 export const maxUploadBytes = 10 * 1024 * 1024 + 64 * 1024;

@@ -1,0 +1,12 @@
+# Build context is the repository root; send only what the web image needs.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/shared/
+!apps/web/
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.env
+**/.env.*

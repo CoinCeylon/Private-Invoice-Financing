@@ -7,10 +7,40 @@ datasource db {
   provider = "postgresql"
 }
 
+// Hex values (invoice key, hashes, salt, commitment, tx ids) are lower-case, no 0x (docs/interfaces.md § 2).
+// Status-like strings (`status`, `registry_state`, `proof_stage`, chain event `kind`) hold the values of the
+// unions in @invoice-veil/shared, so they stay plain text instead of database enums.
+
 enum OrgRole {
   SUPPLIER
   BUYER
   LENDER
+}
+
+enum MemberRole {
+  ADMIN
+  MEMBER
+}
+
+enum DocumentKind {
+  INVOICE
+  PURCHASE_ORDER
+  DELIVERY_RECEIPT
+  SLIP
+}
+
+enum PaymentKind {
+  /// Lender -> supplier, after the pledge (off-platform transfer).
+  ADVANCE
+  /// Buyer -> selected lender, the invoice payment.
+  BUYER_PAYMENT
+  /// Lender -> supplier, what is left after the advance and fee.
+  BALANCE
+}
+
+enum ChainNetwork {
+  CARDANO
+  MIDNIGHT
 }
 
 model Organization {
@@ -19,26 +49,288 @@ model Organization {
   role      OrgRole
   createdAt DateTime @default(now()) @map("created_at")
 
-  invoicesAsSupplier Invoice[] @relation("SupplierInvoices")
-  invoicesAsBuyer    Invoice[] @relation("BuyerInvoices")
+  memberships        Membership[]
+  invoicesAsSupplier Invoice[]       @relation("SupplierInvoices")
+  invoicesAsBuyer    Invoice[]       @relation("BuyerInvoices")
+  documents          Document[]
+  offers             Offer[]
+  purchaseOrders     PurchaseOrder[]
+  paymentsSent       Payment[]       @relation("PaymentsFrom")
+  paymentsReceived   Payment[]       @relation("PaymentsTo")
 
   @@map("organizations")
 }
 
+/// A person acting for an organization. Not used for sign-in yet (the role switcher picks the organization).
+model Membership {
+  id             String     @id @default(uuid())
+  organizationId String     @map("organization_id")
+  userName       String     @map("user_name")
+  role           MemberRole @default(MEMBER)
+  createdAt      DateTime   @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([organizationId, userName])
+  @@map("memberships")
+}
+
 model Invoice {
+  id              String    @id @default(uuid())
+  /// Platform reference shown in the web app and used in URLs, e.g. INV-2026-0101.
+  reference       String    @unique
+  /// The supplier's own invoice number as confirmed in review. Part of the invoice key.
+  invoiceNumber   String?   @map("invoice_number")
+  currency        String    @db.Char(3)
+  /// The amount as extracted, then as confirmed by the supplier, then as approved by the buyer.
+  amountMinor     BigInt    @map("amount_minor")
+  termDays        Int       @map("term_days")
+  /// Set at buyer approval: approval day + term days.
+  dueDate         DateTime? @map("due_date") @db.Date
+  status          String    @default("DRAFT")
+  supplierId      String    @map("supplier_id")
+  buyerId         String    @map("buyer_id")
+  purchaseOrderId String?   @map("purchase_order_id")
+  /// Result of the extraction service's `/check/invoice` at buyer approval (advisory, kept for the record).
+  checkResult     Json?     @map("check_result")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  // Chain columns (docs/interfaces.md § 7). Empty until buyer approval / proof.
+  /// Not unique: a re-uploaded invoice gets the same key and is linked to the existing Cardano entry.
+  invoiceKey       String? @map("invoice_key") @db.Char(64)
+  documentHash     String? @map("document_hash") @db.Char(64)
+  /// Never returned except to the selected lender.
+  salt             String? @db.Char(64)
+  commitment       String? @db.Char(64)
+  /// `<txId>#<index>`
+  cardanoUtxoRef   String? @map("cardano_utxo_ref")
+  /// RegistryState from @invoice-veil/shared: Available, Pledged, Defaulted, Closed, Cancelled.
+  registryState    String? @map("registry_state")
+  /// ThresholdId from @invoice-veil/shared, e.g. MIN100K_LKR_V1.
+  proofThresholdId String? @map("proof_threshold_id")
+  /// Midnight transaction id (its format is the Midnight library's, so plain text).
+  proofTxId        String? @map("proof_tx_id")
+  /// ProofStage in apps/web/src/lib/api.ts: commitment, local, chain, complete.
+  proofStage       String? @map("proof_stage")
+
+  supplier      Organization          @relation("SupplierInvoices", fields: [supplierId], references: [id])
+  buyer         Organization          @relation("BuyerInvoices", fields: [buyerId], references: [id])
+  purchaseOrder PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id])
+  documents     Document[]
+  versions      InvoiceVersion[]
+  listing       Listing?
+  payments      Payment[]
+  chainEvents   ChainEvent[]
+  statusChanges InvoiceStatusChange[]
+
+  @@index([buyerId])
+  @@index([invoiceKey])
+  @@map("invoices")
+}
+
+/// Workflow history: one row each time an invoice's status changes (the web app's timeline).
+model InvoiceStatusChange {
+  id        String   @id @default(uuid())
+  invoiceId String   @map("invoice_id")
+  /// StatusCode from @invoice-veil/shared.
+  status    String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId, createdAt])
+  @@map("invoice_status_changes")
+}
+
+/// A stored file. Bytes live in the database (uploads are capped at 10 MB).
+model Document {
+  id            String       @id @default(uuid())
+  invoiceId     String       @map("invoice_id")
+  kind          DocumentKind
+  fileName      String       @map("file_name")
+  contentType   String       @map("content_type")
+  sizeBytes     Int          @map("size_bytes")
+  sha256        String       @db.Char(64)
+  content       Bytes
+  /// Response of the extraction service, as returned.
+  extraction    Json?
+  /// Review fields the supplier must check: invoiceNumber, amount, termDays.
+  lowConfidence String[]     @default([]) @map("low_confidence")
+  uploadedById  String       @map("uploaded_by_id")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  invoice         Invoice          @relation(fields: [invoiceId], references: [id])
+  uploadedBy      Organization     @relation(fields: [uploadedById], references: [id])
+  purchaseOrder   PurchaseOrder?
+  deliveryReceipt DeliveryReceipt?
+  slipFor         Payment?
+
+  @@index([invoiceId, kind])
+  @@map("documents")
+}
+
+/// The confirmed fields and commitment of each version. Amending makes a new version with a new salt.
+model InvoiceVersion {
+  id            String   @id @default(uuid())
+  invoiceId     String   @map("invoice_id")
+  /// 0 at registration, +1 per amendment (matches RegistryEntry.version).
+  version       Int
+  invoiceNumber String   @map("invoice_number")
+  amountMinor   BigInt   @map("amount_minor")
+  currency      String   @db.Char(3)
+  dueDate       DateTime @map("due_date") @db.Date
+  documentHash  String   @map("document_hash") @db.Char(64)
+  salt          String?  @db.Char(64)
+  commitment    String?  @db.Char(64)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@unique([invoiceId, version])
+  @@map("invoice_versions")
+}
+
+/// An invoice open to lenders. One listing per invoice.
+model Listing {
+  id              String    @id @default(uuid())
+  invoiceId       String    @unique @map("invoice_id")
+  selectedOfferId String?   @unique @map("selected_offer_id")
+  listedAt        DateTime  @default(now()) @map("listed_at")
+  selectedAt      DateTime? @map("selected_at")
+
+  invoice       Invoice @relation(fields: [invoiceId], references: [id])
+  offers        Offer[] @relation("ListingOffers")
+  selectedOffer Offer?  @relation("SelectedOffer", fields: [selectedOfferId], references: [id])
+
+  @@map("listings")
+}
+
+/// A sealed offer: only its own lender and the supplier may read it. One per lender per listing.
+model Offer {
   id          String   @id @default(uuid())
-  reference   String
-  currency    String   @db.Char(3)
-  amountMinor BigInt   @map("amount_minor")
-  dueDate     DateTime @map("due_date") @db.Date
-  status      String   @default("DRAFT")
-  supplierId  String   @map("supplier_id")
+  listingId   String   @map("listing_id")
+  lenderId    String   @map("lender_id")
+  advanceBps  Int      @map("advance_bps")
+  feeBps      Int      @map("fee_bps")
+  recourseBps Int      @map("recourse_bps")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  listing    Listing      @relation("ListingOffers", fields: [listingId], references: [id])
+  lender     Organization @relation(fields: [lenderId], references: [id])
+  selectedIn Listing?     @relation("SelectedOffer")
+
+  @@unique([listingId, lenderId])
+  @@map("offers")
+}
+
+/// The buyer's purchase order, checked against the invoice at approval (`/check/invoice`).
+model PurchaseOrder {
+  id          String   @id @default(uuid())
   buyerId     String   @map("buyer_id")
+  reference   String
+  amountMinor BigInt   @map("amount_minor")
+  currency    String   @db.Char(3)
+  issuedOn    DateTime @map("issued_on") @db.Date
+  /// `CheckRequest.purchase_order.line_items` shape: description, quantity (decimal string), unit and line amounts.
+  lineItems   Json?    @map("line_items")
+  documentId  String?  @unique @map("document_id")
   createdAt   DateTime @default(now()) @map("created_at")
 
-  supplier Organization @relation("SupplierInvoices", fields: [supplierId], references: [id])
-  buyer    Organization @relation("BuyerInvoices", fields: [buyerId], references: [id])
+  buyer            Organization      @relation(fields: [buyerId], references: [id])
+  document         Document?         @relation(fields: [documentId], references: [id])
+  invoices         Invoice[]
+  deliveryReceipts DeliveryReceipt[]
 
   @@unique([buyerId, reference])
-  @@map("invoices")
+  @@map("purchase_orders")
+}
+
+model DeliveryReceipt {
+  id              String   @id @default(uuid())
+  purchaseOrderId String   @map("purchase_order_id")
+  reference       String
+  amountMinor     BigInt   @map("amount_minor")
+  currency        String   @db.Char(3)
+  receivedOn      DateTime @map("received_on") @db.Date
+  /// `CheckRequest.delivery_receipt.lines` shape: description and quantity received (decimal string).
+  lines           Json?
+  documentId      String?  @unique @map("document_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+  document      Document?     @relation(fields: [documentId], references: [id])
+
+  @@unique([purchaseOrderId, reference])
+  @@map("delivery_receipts")
+}
+
+/// One row per money movement of an invoice. The buyer payment also carries the payment instruction and slip.
+model Payment {
+  id          String      @id @default(uuid())
+  invoiceId   String      @map("invoice_id")
+  kind        PaymentKind
+  fromId      String      @map("from_id")
+  toId        String      @map("to_id")
+  amountMinor BigInt      @map("amount_minor")
+  currency    String      @db.Char(3)
+
+  // Payment instruction (BUYER_PAYMENT). Fictional bank details only.
+  bank      String?
+  branch    String?
+  account   String?
+  reference String?
+  dueDate   DateTime? @map("due_date") @db.Date
+
+  // Slip (BUYER_PAYMENT): result of `/extract/slip` against the instruction.
+  slipDocumentId  String?  @unique @map("slip_document_id")
+  slipAmountMinor BigInt?  @map("slip_amount_minor")
+  slipReference   String?  @map("slip_reference")
+  /// pending, match or mismatch.
+  slipResult      String?  @map("slip_result")
+  slipReasons     String[] @default([]) @map("slip_reasons")
+
+  /// When the payer says the money was sent.
+  sentAt      DateTime? @map("sent_at")
+  /// When the receiver confirmed arrival (for BUYER_PAYMENT, the lender's `confirm-payment`).
+  confirmedAt DateTime? @map("confirmed_at")
+  /// The day the money arrived, as entered by the receiver. Drives the buyer's track record.
+  arrivedOn   DateTime? @map("arrived_on") @db.Date
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  invoice      Invoice      @relation(fields: [invoiceId], references: [id])
+  from         Organization @relation("PaymentsFrom", fields: [fromId], references: [id])
+  to           Organization @relation("PaymentsTo", fields: [toId], references: [id])
+  slipDocument Document?    @relation(fields: [slipDocumentId], references: [id])
+
+  @@unique([invoiceId, kind])
+  @@map("payments")
+}
+
+/// Chain history written by the indexer. (tx_id, kind) is unique so replaying events adds no duplicates.
+model ChainEvent {
+  id         String       @id @default(uuid())
+  /// Null if the indexer sees a key the API does not know.
+  invoiceId  String?      @map("invoice_id")
+  network    ChainNetwork
+  /// RegistryEventKind (registered, amended, pledged, defaulted, closed, cancelled) or `proven` on Midnight.
+  kind       String
+  invoiceKey String?      @map("invoice_key") @db.Char(64)
+  /// Cardano tx ids are 64 hex characters; Midnight's format belongs to its library, so plain text.
+  txId       String       @map("tx_id")
+  /// Cardano only. Null while the transaction is submitted but not yet seen by the indexer.
+  slot       BigInt?
+  /// Null while pending. Set by the indexer (Cardano) or when the proof is recorded (Midnight).
+  blockTime  DateTime?    @map("block_time")
+  /// The RegistryEntry after the event, as returned by listEvents.
+  entry      Json?
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  invoice Invoice? @relation(fields: [invoiceId], references: [id])
+
+  @@unique([txId, kind])
+  @@index([invoiceId])
+  @@index([invoiceKey])
+  @@map("chain_events")
 }

@@ -31,5 +31,35 @@ services:
     build: ./services/extraction
     restart: unless-stopped
 
+  # The built app, only with the "app" profile:  docker compose --profile app up --build
+  # Then open http://localhost:8080. The dev container never starts these.
+  api:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      EXTRACTION_URL: http://extraction:8000
+      CHAIN_MODE: "${CHAIN_MODE:-fake}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      extraction:
+        condition: service_started
+
+  web:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   postgres_data:

@@ -3,7 +3,7 @@
 Where the project stands right now. `TASKS.md` is the plan; this file is the state.
 **Update it at the end of every work session** (what changed, what is next, what is blocked).
 
-Last updated: **8 Dec 2026**
+Last updated: **9 Dec 2026**
 
 ## P3 Phase 7.2 — pledge/default harness implemented; live acceptance pending
 
@@ -40,10 +40,10 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 
 | Area | Owner | State |
 |---|---|---|
-| Dev environment | – | Done. Compose runs Postgres 16, Midnight proof server (6300) and the extraction service. Dev container pins all tools and keeps `node_modules` / `.venv` in Docker volumes. |
-| Frontend `apps/web` | P5 | Far along on mocks. Role switcher, ledger overview, invoice list, upload + extraction review, buyer approval, proof panel, quote panel, offer comparison, settlement tracker, slip upload, track record. Runs on `mock-api.ts`; `http-api.ts` implements only `listInvoices`. Wallet button is mocked (no real CIP-30 yet). |
-| Backend `apps/api` | P2 | Started. `/health`, `GET /invoices?role=` with per-role visibility, `POST /extract/invoice` proxy (supplier only, 10 MB limit). Tables: `organizations`, `invoices` only. Seed script for the four demo organizations. Status codes, labels, `Currency` and `Money` now come from `@invoice-veil/shared` (no local copies). No offers, documents, settlement or chain code yet. |
-| Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario (smoke-tested 28 Nov, no test runner in the package yet). Not used by the web app yet. |
+| Dev environment | – | Done. Compose runs Postgres 16, Midnight proof server (6300) and the extraction service. Dev container pins all tools and keeps `node_modules` / `.venv` in Docker volumes. `apps/api/Dockerfile` and `apps/web/Dockerfile` (Caddy) build; `docker compose --profile app up --build` runs the built app on http://localhost:8080. Versions table in the README. |
+| Frontend `apps/web` | P5 | Far along on mocks. Role switcher, ledger overview, invoice list, upload + extraction review, buyer approval, proof panel, quote panel, offer comparison, settlement tracker, slip upload, track record. Runs on `mock-api.ts` by default; with `VITE_INVOICE_API=http` every screen runs on the API (`http-api.ts` implements the full `InvoiceVeilApi`; whole demo clicked through on 1 Dec). `Currency` and `Money` come from `@invoice-veil/shared`. Wallet button is mocked (no real CIP-30 yet). |
+| Backend `apps/api` | P2 | **Stage 1 done (1 Dec).** Every `InvoiceVeilApi` route (`docs/interfaces.md` § 6) and the document route; every `InvoiceAction` checked against `actionRules` with the mock's messages; upload stores the file and calls `/extract/invoice` (no file: generated fictional sample); approval runs `/check/invoice` (stored, advisory) and registers on Cardano; proof and slip reading run in the background; sealed offers; disclosure to the selected lender only; opening check; payee read from Cardano; settlement and buyer track record from payment history. `CHAIN_MODE=fake` uses the shared fakes and rebuilds them from the database at start. Chain event indexer (upsert on `tx_id, kind`). Migration `serve_workflow` adds `invoice_status_changes`, invoice number and term, PO and receipt line items, payment arrival day. Seed: PO-7781 and GRN-3309 (LKR 120,000), INV-2026-0042 (LKR 150,000) awaiting review, six paid invoices. 54 tests (workflow, visibility, indexer, restart) on throwaway databases. How to use: `apps/api/README.md`. |
+| Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario and drive the API in fake mode. Used by the web app (`routes`, money types). No test runner in the package itself; the API tests cover the fakes. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
 | Cardano `contracts/cardano` | P3 | Phase 6C.6 read-only live verification is locally implemented: confirmed recovery journal reconciliation, current Pledged UTxO/min-ADA checks, structured Ogmios second-pledge evidence gates and historical event/cursor verification. Actual live verification remains developer-controlled and pending. |
 | Midnight `contracts/midnight` | P4 | Not started (folder does not exist yet). Proof server runs in Compose. No spike recorded. |
@@ -55,12 +55,16 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 - P3: Developer creates a Demeter Preprod Blockfrost port, runs wallet setup/readiness, funds dedicated Preprod wallets, and explicitly executes the Phase 6 smoke test. Then Phase 7 expands live lifecycle/contention coverage. Coordinate provider selection, event identity and reconciliation with P2.
 - P4: tool spike (first proof) and minimum-value circuit.
 - P2: remaining tables and routes behind `InvoiceVeilApi`, with `CHAIN_MODE=fake`; use shared `actionRules` when building `act`.
+- P3 and P4: tool spikes (faucet wallets, first transaction / first proof). These are the biggest risk.
+- P2: hand-off by 3 Dec (merge `backend-Nadil` to `main`), then Stage 3 items: late-payment penalty, lender balance deadline, Defaulted fixture, cloud deployment with Compose and Caddy.
+- P1 (integration): wire `CHAIN_MODE=real` in `createChainServices` (`apps/api/src/chain.ts`); decide whether the buyer approval screen should show the stored `/check/invoice` result (needs a field in `BuyerInvoice`).
 - P5: change the mock's USD threshold to 100,000 minor units to match `MIN1K_USD_V1`.
 
 ## Risks and blockers
 
-- Cardano live Demeter Preprod prerequisites and acceptance transactions remain developer-controlled and unverified. Midnight work has not started.
+- Standalone Cardano Preprod acceptance passed. Backend integration, canonical invoice uniqueness, distributed financing reservations and cross-chain commitment compatibility remain pending. Midnight work has not started.
 - Organizer GitHub access must be confirmed by 5 Dec, 11:59 PM.
+- The API assumes one running instance: actions on an invoice are serialised in memory, and fake chains live in memory.
 
 ## Branches
 
@@ -94,6 +98,8 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 - **2 Dec**: P3 completed the Phase 3 validator review, expanded adversarial checks and recorded execution measurements and the P2 handoff. Preprod verification remains pending.
 - **2 Dec**: P3 verified the registry validator, regenerated the Plutus V3 blueprint and passed the Cardano, API and frontend regression checks. Mesh and Preprod remain future work.
 - **1 Dec**: P3 Phase 1 foundation added: Aiken contract scaffold and blueprint, frozen registry datum/state types, fail-closed validator, Mesh-backed package boundary, documentation and smoke tests. Aiken format/check/build and TypeScript typecheck/build/tests pass; no wallet or transaction was created.
+- **1 Dec**: P2 Stage 1 finished on `backend-Nadil`. API serves the whole flow over HTTP with `CHAIN_MODE=fake`; `http-api.ts` implements every method (10 vitest tests with mocked `fetch`); API and web Dockerfiles; README versions table; `apps/api/README.md`. Checked: 54 API tests and 19 web tests pass, builds and lint clean, and the demo story clicked through in the browser on the Docker images (real `/check/invoice` returned the LKR 30,000 difference; real slip OCR flagged a wrong account and reference; a re-uploaded invoice was refused at the pledge with `already-financed`). Differences from `docs/interfaces.md` for P1 are listed in `apps/api/README.md` ("How it behaves").
+- **28 Nov**: P2 tables added (migration `20261128075205_add_workflow_tables`); build, 10 API tests and seed pass in the dev container. `memberships` is a person-to-organization link, not used until there is sign-in.
 - **28 Nov**: API uses `statusLabels`, `listingStatusCodes`, `Currency`, `Money` and `isCurrency` from `@invoice-veil/shared` instead of its own copies (build and 10 API tests pass).
 - **28 Nov**: Stage 0 fixed without a meeting: `docs/interfaces.md`, interface types and fakes in `packages/shared`, chain env var names in `.env.example`.
 - **27 Nov**: Roles rearranged (P1 = AI + integration lead), `TASKS.md` rewritten into independent tracks with a 3 Dec hand-off, this file added, README Team and Folders tables updated.
