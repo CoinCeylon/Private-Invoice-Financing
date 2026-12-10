@@ -1,0 +1,11 @@
+// Spike contract: the smallest thing that needs a real proof and a real transaction.
+// Replaced by the minimum-value contract in Phase 2.
+pragma language_version 0.28;
+
+import CompactStandardLibrary;
+
+export ledger round: Counter;
+
+export circuit increment(): [] {
+  round.increment(1);
+}

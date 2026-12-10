@@ -1,0 +1,36 @@
+{
+  "name": "@invoice-veil/midnight-contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Compact contracts for invoice-veil and the scripts that deploy them to a Midnight testnet.",
+  "scripts": {
+    "compile": "compact compile src/counter.compact src/managed/counter",
+    "typecheck": "tsc --noEmit",
+    "wallet:new": "tsx scripts/new-wallet.ts",
+    "wallet": "tsx scripts/wallet-info.ts",
+    "deploy:counter": "tsx scripts/deploy-counter.ts"
+  },
+  "dependencies": {
+    "@midnight-ntwrk/compact-js": "3.0.2",
+    "@midnight-ntwrk/compact-runtime": "0.21.0",
+    "@midnight-ntwrk/midnight-js-contracts": "5.0.1",
+    "@midnight-ntwrk/midnight-js-http-client-proof-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-indexer-public-data-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-level-private-state-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-node-zk-config-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-protocol": "5.0.1",
+    "@midnight-ntwrk/midnight-js-types": "5.0.1",
+    "@midnight-ntwrk/midnight-js-utils": "5.0.1",
+    "@midnight-ntwrk/testkit-js": "5.0.1",
+    "@midnightntwrk/wallet-sdk": "2.0.1",
+    "pino": "10.4.0",
+    "pino-pretty": "13.2.0",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "tsx": "4.22.4",
+    "typescript": "5.9.3"
+  }
+}

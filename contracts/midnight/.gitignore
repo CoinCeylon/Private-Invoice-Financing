@@ -1,0 +1,4 @@
+# Private state and wallet caches written by Midnight.js and the testkit when scripts run.
+midnight-level-db/
+.states/
+logs/
