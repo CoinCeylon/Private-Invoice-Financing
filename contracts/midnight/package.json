@@ -5,11 +5,12 @@
   "type": "module",
   "description": "Compact contracts for invoice-veil and the scripts that deploy them to a Midnight testnet.",
   "scripts": {
-    "compile": "compact compile src/counter.compact src/managed/counter",
+    "compile": "compact compile src/counter.compact src/managed/counter && compact compile src/minimum-value.compact src/managed/minimum-value",
     "typecheck": "tsc --noEmit",
     "wallet:new": "tsx scripts/new-wallet.ts",
     "wallet": "tsx scripts/wallet-info.ts",
-    "deploy:counter": "tsx scripts/deploy-counter.ts"
+    "deploy:counter": "tsx scripts/deploy-counter.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@midnight-ntwrk/compact-js": "3.0.2",
@@ -31,6 +32,7 @@
   "devDependencies": {
     "@types/node": "22.19.1",
     "tsx": "4.22.4",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.1"
   }
 }

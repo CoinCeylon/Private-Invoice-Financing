@@ -1,0 +1,52 @@
+// invoice-veil minimum-value contract (docs/interfaces.md § 4).
+//
+// A supplier proves that the invoice behind a public commitment is worth at least a fixed minimum,
+// without revealing the amount, the due date, the document hash or the salt. The commitment is the
+// same 32 bytes the Cardano registry stores for the invoice.
+pragma language_version 0.28;
+
+import CompactStandardLibrary;
+
+// Must match InvoiceCommitmentV1 in packages/shared/src/commitment.ts, field for field.
+export struct InvoiceCommitmentV1 {
+  version: Uint<8>,
+  invoiceKey: Bytes<32>,
+  amountMinor: Uint<64>,
+  currency: Uint<8>,
+  dueDateDays: Uint<32>,
+  documentHash: Bytes<32>,
+  salt: Bytes<32>
+}
+
+// commitment -> threshold code it was proven against. Public.
+export ledger proven: Map<Bytes<32>, Uint<8>>;
+
+// The private invoice fields, supplied by the prover and never disclosed.
+witness invoiceFields(): InvoiceCommitmentV1;
+
+// The commitment for a set of fields. Pure, so the TypeScript library can call it locally
+// to compute commitments that match the circuit byte for byte.
+export pure circuit commitmentOf(fields: InvoiceCommitmentV1): Bytes<32> {
+  return persistentHash<InvoiceCommitmentV1>(fields);
+}
+
+// Hard-coded threshold table: 1 = MIN100K_LKR_V1 (LKR 100,000), 2 = MIN1K_USD_V1 (USD 1,000).
+// Amounts are minor units.
+circuit thresholdCurrency(thresholdCode: Uint<8>): Uint<8> {
+  assert(thresholdCode == 1 || thresholdCode == 2, "unknown-threshold");
+  return thresholdCode == 1 ? 1 as Uint<8> : 2 as Uint<8>; // LKR = 1, USD = 2
+}
+
+circuit thresholdMinimum(thresholdCode: Uint<8>): Uint<64> {
+  return thresholdCode == 1 ? 10000000 as Uint<64> : 100000 as Uint<64>;
+}
+
+export circuit proveMinimum(commitment: Bytes<32>, thresholdCode: Uint<8>): [] {
+  const fields = invoiceFields();
+
+  assert(fields.version == 1 && commitmentOf(fields) == commitment, "commitment-mismatch");
+  assert(fields.currency == thresholdCurrency(thresholdCode), "wrong-currency");
+  assert(fields.amountMinor >= thresholdMinimum(thresholdCode), "below-threshold");
+
+  proven.insert(disclose(commitment), disclose(thresholdCode));
+}

@@ -2,8 +2,29 @@
 
 Compact contracts for invoice-veil (P4) and the scripts that deploy them to a Midnight testnet.
 
-Phase 1 (spike) holds only `src/counter.compact`: the smallest contract that needs a real proof and a
-real transaction. The minimum-value contract (`docs/interfaces.md` § 4) replaces it in Phase 2.
+| File | What |
+|---|---|
+| `src/minimum-value.compact` | the invoice-veil contract (`docs/interfaces.md` § 4): ledger `proven`, circuit `proveMinimum`, pure circuit `commitmentOf` |
+| `src/minimum-value.test.ts` | tests, run in memory by `src/minimum-value-simulator.ts` (no proof server or network) |
+| `src/counter.compact` | Phase 1 spike contract, kept for the deploy script |
+
+### The minimum-value contract
+
+`proveMinimum(commitment, thresholdCode)` takes the `InvoiceCommitmentV1` fields from the private witness
+`invoiceFields` and asserts, in order:
+
+1. `version == 1` and `persistentHash(fields) == commitment`, else `commitment-mismatch`
+2. the currency matches the threshold (1 = `MIN100K_LKR_V1` → LKR, 2 = `MIN1K_USD_V1` → USD), else `wrong-currency`
+   (any other code fails with `unknown-threshold`)
+3. `amountMinor >= minimum` (10,000,000 or 100,000 minor units), else `below-threshold`
+
+then records `commitment → thresholdCode` in `proven`. Only the commitment and the threshold code become
+public. `commitmentOf(fields)` is the same hash as a pure circuit, so the proof library can compute
+commitments locally that match the circuit byte for byte.
+
+Tests (19): LKR 120,000 and exactly LKR 100,000 pass; LKR 80,000 and 99,999.99 fail; each altered field
+(amount, currency, due date, invoice key, document hash, salt, version) fails; LKR against the USD threshold
+fails; USD 2,500 passes and USD 500 fails; an unknown threshold fails; several proofs stay apart.
 
 ## Versions
 
@@ -22,7 +43,8 @@ This folder is its own pnpm project (`pnpm-workspace.yaml` here), not part of th
 ```bash
 cd contracts/midnight
 pnpm install
-pnpm compile          # compact compile → src/managed/counter (git-ignored)
+pnpm compile          # compact compile → src/managed/* (git-ignored)
+pnpm test             # contract tests, in memory
 pnpm typecheck
 pnpm wallet:new       # writes MIDNIGHT_WALLET_SEED to the repo .env, never prints it
 pnpm wallet           # prints the address and tNIGHT / DUST balances
