@@ -125,16 +125,35 @@ class Session {
   }
 }
 
+// One wallet session per wallet and network in this process, shared by deploy and the backend,
+// because starting one means a long sync.
+const sessions = new Map<string, Promise<Session>>();
+const sessionKey = (config: MidnightProverConfig) => `${config.networkId}|${config.walletSeed}`;
+
 function sessionStarter(config: MidnightProverConfig, logger: Logger) {
-  let session: Promise<Session> | undefined;
+  const key = sessionKey(config);
   const start = () => {
-    session ??= Session.start(config, logger).catch((error) => {
-      session = undefined;
-      throw error;
-    });
+    let session = sessions.get(key);
+    if (!session) {
+      session = Session.start(config, logger).catch((error) => {
+        sessions.delete(key);
+        throw error;
+      });
+      sessions.set(key, session);
+    }
     return session;
   };
-  return { start, current: () => session };
+  const stop = async () => {
+    const session = sessions.get(key);
+    if (!session) return;
+    sessions.delete(key);
+    try {
+      await (await session).wallet.stop();
+    } catch {
+      // The session never finished starting.
+    }
+  };
+  return { start, stop };
 }
 
 /** Serialises async work. */
@@ -193,29 +212,27 @@ export function createMidnightBackend(config: MidnightProverConfig): ProofBacken
       return proven.member(commitment) ? proven.lookup(commitment) : undefined;
     },
     async close() {
-      const started = session.current();
-      if (!started) return;
-      try {
-        await (await started).wallet.stop();
-      } catch {
-        // The session never finished starting.
-      }
+      await session.stop();
     },
   };
 }
 
-/** Deploys a new minimum-value contract with the configured wallet. Returns its address and tx id. */
+/**
+ * Deploys a new minimum-value contract with the configured wallet and returns its address and tx id.
+ * Leaves the wallet running for a prover made from the same config; call that prover's close(), or
+ * stopMidnightWallet(config), when done.
+ */
 export async function deployMinimumValueContract(
   config: MidnightProverConfig,
 ): Promise<{ contractAddress: string; txId: string }> {
-  const logger = config.logger ?? defaultLogger();
-  const s = await Session.start(config, logger);
-  try {
-    const deployed = await s.withCall(undefined, () => undefined, () =>
-      deployContract(s.providers, { compiledContract: s.compiledContract }),
-    );
-    return { contractAddress: deployed.deployTxData.public.contractAddress, txId: deployed.deployTxData.public.txId };
-  } finally {
-    await s.wallet.stop();
-  }
+  const s = await sessionStarter(config, config.logger ?? defaultLogger()).start();
+  const deployed = await s.withCall(undefined, () => undefined, () =>
+    deployContract(s.providers, { compiledContract: s.compiledContract }),
+  );
+  return { contractAddress: deployed.deployTxData.public.contractAddress, txId: deployed.deployTxData.public.txId };
+}
+
+/** Stops the wallet started for this config, if any. */
+export function stopMidnightWallet(config: MidnightProverConfig): Promise<void> {
+  return sessionStarter(config, config.logger ?? defaultLogger()).stop();
 }

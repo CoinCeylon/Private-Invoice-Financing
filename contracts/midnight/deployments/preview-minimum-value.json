@@ -1,0 +1,27 @@
+{
+  "network": "preview",
+  "contract": "minimum-value",
+  "contractAddress": "45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79",
+  "deployTxId": "00eeba7236a1abd23aac69948954af2edc4eb994d4807e5c5f082fae85659df2d9",
+  "proof": {
+    "thresholdId": "MIN100K_LKR_V1",
+    "commitment": "5d0b5d25d0a9feabe8faed6f1dd9d4f2d41f7b07ef6c29b4b870375fd522742b",
+    "txId": "001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e",
+    "provenAt": "2026-12-10T08:30:55.695Z",
+    "secondsToLocalProof": 5,
+    "secondsToChain": 24
+  },
+  "verify": {
+    "MIN100K_LKR_V1": true,
+    "MIN1K_USD_V1": false
+  },
+  "refusals": {
+    "alteredAmount": "commitment-mismatch",
+    "lkr80000": "below-threshold"
+  },
+  "circuitRefusals": {
+    "alteredAmount": "commitment-mismatch: failed assert: commitment-mismatch | Error executing circuit 'proveMinimum' | failed assert: commitment-mismatch",
+    "lkr80000": "below-threshold: failed assert: below-threshold | Error executing circuit 'proveMinimum' | failed assert: below-threshold"
+  },
+  "totalSeconds": 907
+}

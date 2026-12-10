@@ -33,6 +33,8 @@ cd packages/proof-verifier
 pnpm compile   # compact compile ../../contracts/midnight/src/minimum-value.compact → managed/ (11 MB, git-ignored)
 pnpm build
 pnpm test      # 33 tests, no network
+pnpm typecheck # src and scripts
+pnpm acceptance # testnet run, see below
 ```
 
 `managed/` must exist wherever the library runs (it holds the proving keys), so an image that uses it needs
@@ -49,6 +51,24 @@ pnpm test      # 33 tests, no network
 | `MIDNIGHT_WALLET_SEED` | supplier test wallet, 64 hex characters, funded with tNIGHT |
 | `MIDNIGHT_CONTRACT_ADDRESS` | the deployed minimum-value contract |
 
+## Testnet acceptance run
+
+`pnpm acceptance` runs the Midnight half of the acceptance scenario (`docs/interfaces.md` § 8 step 2) on the
+network in `.env`: deploys a contract unless `MIDNIGHT_CONTRACT_ADDRESS` is set, proves a fictional LKR 120,000
+invoice, verifies it, and checks that an altered amount and LKR 80,000 are refused by the library and by the circuit
+itself. Results go to `contracts/midnight/deployments/<network>-minimum-value.json`.
+
+**10 Dec 2026, Preview:** all checks passed.
+
+| | |
+|---|---|
+| Contract | `45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79` |
+| Deploy tx | `00eeba7236a1abd23aac69948954af2edc4eb994d4807e5c5f082fae85659df2d9` |
+| Proof tx (LKR 120,000, `MIN100K_LKR_V1`) | `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
+| Timing | local proof 5 s, on chain 24 s; wallet sync before deploy about 14 min |
+
+To use this contract, set `MIDNIGHT_CONTRACT_ADDRESS=45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79`.
+
 ## Differences from `docs/interfaces.md` (for P1)
 
 - Two new env vars: `MIDNIGHT_NETWORK` and `MIDNIGHT_BLOCKFROST_PROJECT_ID`.
@@ -62,4 +82,6 @@ pnpm test      # 33 tests, no network
 - The first wallet sync takes 15 to 25 minutes on Preview; the API should create the prover once at start-up and
   keep it. `prove` waits for the sync on its first call.
 - The supplier wallet needs tNIGHT; DUST registration for fees is automatic.
+- Midnight.js logs "Executing an Effect versioned 3.22.6 with a Runtime of version 3.20.0" warnings because the
+  workspace has two `effect` versions; harmless in the run above.
 - Built on the Midnight testkit's wallet helpers, which Midnight labels for test environments.

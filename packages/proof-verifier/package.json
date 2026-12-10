@@ -17,7 +17,9 @@
   "scripts": {
     "compile": "compact compile ../../contracts/midnight/src/minimum-value.compact managed/minimum-value",
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.scripts.json",
+    "acceptance": "tsx scripts/acceptance.ts"
   },
   "dependencies": {
     "@invoice-veil/shared": "workspace:*",
@@ -37,6 +39,7 @@
   },
   "devDependencies": {
     "@types/node": "22.19.1",
+    "tsx": "4.22.4",
     "typescript": "5.9.3",
     "vitest": "5.1.1"
   }
