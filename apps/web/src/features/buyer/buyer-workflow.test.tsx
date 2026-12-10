@@ -25,7 +25,7 @@ it('shows the recorded lender and bank details without exposing fees, quotes, or
     const { cleanup, render, within } = await import('@testing-library/react/pure')
     const { BuyerWorkflow } = await import('./buyer-workflow')
     try {
-      const { container } = render(<BuyerWorkflow invoice={invoice} actions={{ run: vi.fn(), busy: false, error: undefined }} />)
+      const { container } = render(<BuyerWorkflow invoice={invoice} actions={{ run: vi.fn(), busy: false, error: undefined, rejection: undefined, dismissRejection: vi.fn() }} />)
       const ui = within(container)
 
       expect(ui.getByRole('heading', { name: 'Payment instructions' })).toBeTruthy()
