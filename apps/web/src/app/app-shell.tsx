@@ -12,7 +12,7 @@ import {
   Sun,
 } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Toaster } from 'sonner'
+import { Toaster, toast } from 'sonner'
 import { Button } from '../components/ui/button'
 import {
   DropdownMenu,
@@ -26,14 +26,10 @@ import {
 } from '../components/ui/dropdown-menu'
 import { WalletButton } from '../components/wallet-button'
 import type { WalletConnection } from '../components/wallet-button'
+import { connectWallet, formatAda, installedWallets } from '../lib/wallet'
+import type { InstalledWallet } from '../lib/wallet'
 import { isRole, participants, roles } from '../lib/roles'
 import type { Role } from '../lib/roles'
-
-const demoWallet = {
-  status: 'connected',
-  address: 'addr_test1_demo_invoice_veil',
-  label: 'Demo wallet',
-} satisfies WalletConnection
 
 interface AppShellProps {
   role: Role
@@ -93,7 +89,19 @@ function getInitialTheme(): Theme {
 }
 
 function AppShell({ role, onRoleChange }: AppShellProps) {
-  const [wallet, setWallet] = useState<WalletConnection>(demoWallet)
+  const [wallet, setWallet] = useState<WalletConnection>({ status: 'disconnected' })
+  const [wallets, setWallets] = useState<InstalledWallet[] | null>(null)
+
+  async function connect(choice: InstalledWallet) {
+    setWallet({ status: 'connecting' })
+    try {
+      const { address, name, lovelace } = await connectWallet(choice)
+      setWallet({ status: 'connected', address, label: name, balance: formatAda(lovelace) })
+    } catch (error) {
+      setWallet({ status: 'disconnected' })
+      toast.error(error instanceof Error ? error.message : 'The wallet could not be connected.')
+    }
+  }
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
   const participant = participants[role]
   const pathname = useLocation({ select: (location) => location.pathname })
@@ -142,7 +150,15 @@ function AppShell({ role, onRoleChange }: AppShellProps) {
           <span className="network-badge"><span className="status-dot" aria-hidden="true" /> Testnet</span>
           <WalletButton
             connection={wallet}
-            onConnect={() => setWallet(demoWallet)}
+            wallets={wallets}
+            onOpen={() => {
+              setWallets(null)
+              installedWallets().then(setWallets).catch((error: unknown) => {
+                setWallets([])
+                toast.error(`The wallet library could not load: ${error instanceof Error ? error.message : 'unknown error'}`)
+              })
+            }}
+            onConnect={(choice) => void connect(choice)}
             onDisconnect={() => setWallet({ status: 'disconnected' })}
           />
         </div>

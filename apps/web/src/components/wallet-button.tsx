@@ -1,6 +1,7 @@
 import { ChevronDown, Copy, Unplug, Wallet } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { copyToClipboard } from '../lib/clipboard'
+import type { InstalledWallet } from '../lib/wallet'
 import { Button } from './ui/button'
 import {
   DropdownMenu,
@@ -13,15 +14,19 @@ import {
 
 export type WalletConnection =
   | { status: 'disconnected' }
-  | { status: 'connected'; address: string; label: string }
+  | { status: 'connecting' }
+  | { status: 'connected'; address: string; label: string; balance: string }
 
 interface WalletButtonProps {
   connection: WalletConnection
-  onConnect: () => void
+  /** `null` while Mesh is loading and the browser is being asked for wallets. */
+  wallets: InstalledWallet[] | null
+  onOpen: () => void
+  onConnect: (wallet: InstalledWallet) => void
   onDisconnect: () => void
 }
 
-export function WalletButton({ connection, onConnect, onDisconnect }: WalletButtonProps) {
+export function WalletButton({ connection, wallets, onOpen, onConnect, onDisconnect }: WalletButtonProps) {
   const button = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
 
@@ -37,12 +42,30 @@ export function WalletButton({ connection, onConnect, onDisconnect }: WalletButt
     change()
   }
 
-  if (connection.status === 'disconnected') {
+  if (connection.status !== 'connected') {
+    const connecting = connection.status === 'connecting'
     return (
-      <Button variant="primary" className="wallet-button" ref={button} onClick={() => changeConnection(onConnect)}>
-        <Wallet aria-hidden="true" />
-        Connect wallet
-      </Button>
+      <DropdownMenu onOpenChange={(open) => open && onOpen()}>
+        <DropdownMenuTrigger asChild>
+          <Button variant="primary" className="wallet-button" ref={button} disabled={connecting}>
+            <Wallet aria-hidden="true" />
+            {connecting ? 'Connecting…' : 'Connect wallet'}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuLabel>Choose a preprod wallet</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {wallets === null ? (
+            <DropdownMenuItem disabled>Looking for wallets…</DropdownMenuItem>
+          ) : wallets.length === 0 ? (
+            <DropdownMenuItem disabled>No CIP-30 wallet found in this browser. Install Eternl or Lace.</DropdownMenuItem>
+          ) : wallets.map((wallet) => (
+            <DropdownMenuItem key={wallet.id} onSelect={() => changeConnection(() => onConnect(wallet))}>
+              <Wallet aria-hidden="true" /> {wallet.name}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     )
   }
 
@@ -56,7 +79,8 @@ export function WalletButton({ connection, onConnect, onDisconnect }: WalletButt
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent>
-        <DropdownMenuLabel>{connection.label}</DropdownMenuLabel>
+        <DropdownMenuLabel>{connection.label} · {connection.balance} tADA</DropdownMenuLabel>
+        <DropdownMenuLabel className="mono wallet-address">{connection.address.slice(0, 14)}…{connection.address.slice(-6)}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void copyToClipboard(connection.address, 'Wallet address')}>
           <Copy aria-hidden="true" /> Copy address
