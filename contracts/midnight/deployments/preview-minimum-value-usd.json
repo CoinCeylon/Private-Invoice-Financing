@@ -1,0 +1,30 @@
+{
+  "network": "preview",
+  "contract": "minimum-value",
+  "contractAddress": "45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79",
+  "deployTxId": null,
+  "proof": {
+    "thresholdId": "MIN1K_USD_V1",
+    "commitment": "9e5569affb95b10cf31b5a164cb213efb650a0b664d90e38d4dbdce904751622",
+    "txId": "001e3a1747a626a5bf55ca58745c378011a5b86e13658d11cb1c3aed97f919c7ea",
+    "provenAt": "2026-12-10T15:22:02.491Z",
+    "secondsToLocalProof": 916,
+    "secondsToChain": 936
+  },
+  "example": "USD 2,500",
+  "verify": {
+    "MIN1K_USD_V1": true,
+    "MIN100K_LKR_V1": false
+  },
+  "refusals": {
+    "alteredAmount": "commitment-mismatch",
+    "belowThreshold": "below-threshold",
+    "otherThreshold": "wrong-currency"
+  },
+  "circuitRefusals": {
+    "alteredAmount": "commitment-mismatch: failed assert: commitment-mismatch | Error executing circuit 'proveMinimum' | failed assert: commitment-mismatch",
+    "belowThreshold": "below-threshold: failed assert: below-threshold | Error executing circuit 'proveMinimum' | failed assert: below-threshold",
+    "otherThreshold": "wrong-currency: failed assert: wrong-currency | Error executing circuit 'proveMinimum' | failed assert: wrong-currency"
+  },
+  "totalSeconds": 939
+}
