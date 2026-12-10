@@ -67,6 +67,12 @@ itself. Results go to `contracts/midnight/deployments/<network>-minimum-value.js
 | Proof tx (LKR 120,000, `MIN100K_LKR_V1`) | `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
 | Timing | local proof 5 s, on chain 24 s; wallet sync before deploy about 14 min |
 
+**10 Dec 2026, Preview, USD (`pnpm acceptance --usd`, Phase 5):** all checks passed on the same contract. USD 2,500
+proven against `MIN1K_USD_V1` in tx `001e3a1747a626a5bf55ca58745c378011a5b86e13658d11cb1c3aed97f919c7ea`; verify true
+for USD and false for LKR; an altered amount, USD 500 and the LKR threshold (`wrong-currency`) were refused by the
+library and by the circuit. Its `secondsToLocalProof` (916 s) includes the first wallet sync, because no deploy ran
+first; proving itself took about 20 s. Details in `contracts/midnight/deployments/preview-minimum-value-usd.json`.
+
 To use this contract, set `MIDNIGHT_CONTRACT_ADDRESS=45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79`.
 
 ## Differences from `docs/interfaces.md` (for P1)
