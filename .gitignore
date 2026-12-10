@@ -37,6 +37,7 @@ venv/
 contracts/cardano/artifacts/
 contracts/cardano/build/
 contracts/cardano/docs/
+.cardano-wallets/
 
 # ---------- Midnight / Compact ----------
 # Compiler output and proving keys are large and rebuilt by `compact compile`.

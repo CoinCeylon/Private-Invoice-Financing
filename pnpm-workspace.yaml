@@ -3,6 +3,7 @@ packages:
   - "packages/*"
 allowBuilds:
   '@prisma/engines': true
+  chacha-native: false
   esbuild: true
   prisma: true
   # Midnight packages (packages/proof-verifier)
