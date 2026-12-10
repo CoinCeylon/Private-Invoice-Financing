@@ -3,6 +3,7 @@ import type {
   InvoiceVeilApi, PaymentInstruction, PaymentReceipt, ProofStage, Settlement, SlipSource,
   TimelineEntry,
 } from './api'
+import { ChainRejectionError } from './chain-rejection'
 import { relativeDate, validDay } from './dates'
 import { validateDocumentFile } from './documents'
 import { amountIn } from './money'
@@ -166,6 +167,10 @@ function settlement(invoice: MockInvoice): Settlement {
     balanceSent: invoice.balanceSent,
     closed: invoice.status === 'Closed',
   }
+}
+
+function isPledged(invoice: MockInvoice): boolean {
+  return invoice.chain.some(({ title }) => title === 'Pledge recorded')
 }
 
 function pledgeConfirmed(invoice: MockInvoice, now: number): boolean {
@@ -332,6 +337,11 @@ function runAction(
       recordStatus(invoice, 'Offers received', now)
       return
     case 'select-offer':
+      if (isPledged(invoice) && invoice.selectedLender && action.lender !== invoice.selectedLender) {
+        throw new ChainRejectionError(
+          `Cardano rejected the second financing: this invoice is already pledged to ${participants[invoice.selectedLender].name}.`,
+        )
+      }
       requireCondition(role === 'supplier' && status === 'Offers received' &&
         invoice.selectedLender === null && invoice.offers.some(({ lender }) => lender === action.lender),
       'This offer is no longer available for selection.')
@@ -342,10 +352,12 @@ function runAction(
       requireCondition(selected && status === 'Offer selected' && proofStage(invoice, now) === 'complete',
         'Only the selected lender can sign an eligible, unpledged invoice.')
       const reference = invoice.fields.invoiceNumber.toLowerCase()
-      requireCondition(!invoices.some((other) =>
+      if (invoices.some((other) =>
         other !== invoice && other.fields.invoiceNumber.toLowerCase() === reference &&
         other.chain.some(({ title }) => title === 'Pledge recorded')
-      ), 'Cardano rejected the pledge because this invoice is already financed.')
+      )) {
+        throw new ChainRejectionError('Cardano rejected the pledge because this invoice is already financed.')
+      }
       recordStatus(invoice, 'Pledged', now)
       addChain(invoice, now, 'Cardano preprod', 'Pledge recorded', 'The invoice is pledged to the selected lender')
       return
