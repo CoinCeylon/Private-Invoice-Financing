@@ -1,0 +1,9 @@
+{
+  "network": "preview",
+  "contract": "counter",
+  "contractAddress": "22c3a8c0abbfa694bc164e86ba6776790d827e395ec20e23449aa1422a53363f",
+  "deployTxId": "00f24b26fcff85a596484ebb84fcb02fdf98faebe60d59062ddcbd42e47326fb60",
+  "incrementTxId": "00e9da136ff88021e6820985a36091883b345fb0e185605df9b803edc99e19d270",
+  "counterAfterIncrement": "1",
+  "deployedAt": "2026-12-10T07:28:52.026Z"
+}

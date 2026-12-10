@@ -1,0 +1,11 @@
+# Standalone project, kept out of the root workspace so the Midnight packages
+# (large WASM and native builds) do not slow down every other install.
+packages: []
+allowBuilds:
+  classic-level: true
+  esbuild: true
+  msgpackr-extract: true
+  protobufjs: true
+  # testcontainers pulls these in; only used for local docker networks, not needed here.
+  cpu-features: false
+  ssh2: false

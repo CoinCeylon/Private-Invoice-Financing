@@ -6,3 +6,10 @@ allowBuilds:
   chacha-native: false
   esbuild: true
   prisma: true
+  # Midnight packages (packages/proof-verifier)
+  classic-level: true
+  msgpackr-extract: true
+  protobufjs: true
+  # Pulled in by the Midnight testkit's testcontainers; not used.
+  cpu-features: false
+  ssh2: false

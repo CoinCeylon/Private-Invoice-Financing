@@ -1,0 +1,46 @@
+{
+  "name": "@invoice-veil/proof-verifier",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MinimumValueProver on Midnight: commitment, proof and verification for invoice-veil (P4).",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "managed"
+  ],
+  "scripts": {
+    "compile": "compact compile ../../contracts/midnight/src/minimum-value.compact managed/minimum-value",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.scripts.json",
+    "acceptance": "tsx scripts/acceptance.ts"
+  },
+  "dependencies": {
+    "@invoice-veil/shared": "workspace:*",
+    "@midnight-ntwrk/compact-js": "3.0.2",
+    "@midnight-ntwrk/compact-runtime": "0.21.0",
+    "@midnight-ntwrk/midnight-js-contracts": "5.0.1",
+    "@midnight-ntwrk/midnight-js-http-client-proof-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-indexer-public-data-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-node-zk-config-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-protocol": "5.0.1",
+    "@midnight-ntwrk/midnight-js-types": "5.0.1",
+    "@midnight-ntwrk/midnight-js-utils": "5.0.1",
+    "@midnight-ntwrk/testkit-js": "5.0.1",
+    "@midnightntwrk/wallet-sdk": "2.0.1",
+    "pino": "10.4.0",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "tsx": "4.22.4",
+    "typescript": "5.9.3",
+    "vitest": "5.1.1"
+  }
+}
