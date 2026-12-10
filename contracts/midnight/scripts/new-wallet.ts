@@ -4,7 +4,12 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { repoEnvFile } from "./config.js";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Deliberately does not import config.ts: that loads the whole wallet SDK, which is slow to start.
+const repoEnvFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.env");
+if (existsSync(repoEnvFile)) process.loadEnvFile(repoEnvFile);
 
 if (process.env.MIDNIGHT_WALLET_SEED?.trim()) {
   console.error("MIDNIGHT_WALLET_SEED is already set. Remove it from .env first if you really want a new wallet.");

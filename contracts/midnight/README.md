@@ -49,5 +49,12 @@ The first sync of a new wallet scans the whole chain and takes minutes.
 - Midnight shut down its own Preprod indexer (9 Oct 2026) and node RPC (18 Nov 2026); Preprod now needs a
   Blockfrost token. Preview was relaunched as a new chain on 7 Nov 2026 and can be reset again.
 - The scripts never call a faucet; funding is by hand.
-- Wallet state is not saved between runs, so every script run syncs from scratch: about 13 minutes on
+- Wallet state is not saved between runs, so every script run syncs from scratch: about 13 to 25 minutes on
   Preview (measured 5 Dec 2026). The proof library (Phase 3) should keep one synced wallet running.
+
+## Spike result (10 Dec 2026, Preview)
+
+Counter deployed at `22c3a8c0abbfa694bc164e86ba6776790d827e395ec20e23449aa1422a53363f`
+(deploy tx `00f24b26fcff85a596484ebb84fcb02fdf98faebe60d59062ddcbd42e47326fb60`, increment tx
+`00e9da136ff88021e6820985a36091883b345fb0e185605df9b803edc99e19d270`, counter reads 1). Deploy and call took
+about 25 s each including local proving; DUST registration about 20 s. Details in `deployments/preview-counter.json`.
