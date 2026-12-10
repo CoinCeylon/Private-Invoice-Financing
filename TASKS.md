@@ -144,9 +144,9 @@ The TypeScript versions are in `packages/shared/src`, with working fakes in `pac
 
 ### P5: Frontend and research
 
-- [ ] Every Must screen complete on `mock-api.ts`: sealed offers, offer comparison with net cash, disclosure,
+- [x] Every Must screen complete on `mock-api.ts`: sealed offers, offer comparison with net cash, disclosure,
       pledge signing, payment instruction, slip upload result, lender confirmation, balance, close
-- [ ] Rejected second financing shown clearly (error from the chain, nothing changes in the app)
+- [x] Rejected second financing shown clearly (error from the chain, nothing changes in the app)
 - [ ] Connect wallet with a real CIP-30 wallet on preprod (Mesh `BrowserWallet`): address and balance
 - [ ] Proof progress and chain entries driven only by data from `InvoiceVeilApi` (no hard-coded states)
 - [ ] Mock USD threshold changed from 200,000 to 100,000 minor units (`MIN1K_USD_V1` = USD 1,000)
