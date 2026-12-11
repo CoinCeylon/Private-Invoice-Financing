@@ -12,7 +12,7 @@ export default defineConfig({
     proxy: {
       // The browser calls /api/...; Vite forwards it to the Express API without the /api prefix.
       '/api': {
-        target: 'http://localhost:4000',
+        target: process.env.INVOICE_API_UPSTREAM ?? 'http://localhost:4000',
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },

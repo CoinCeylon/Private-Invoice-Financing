@@ -131,8 +131,7 @@ export function createHttpApi(baseUrl = '/api'): InvoiceVeilApi {
   }
 }
 
-// Set VITE_INVOICE_API=http to use the real API for every screen. The mock stays the default, so the screens
-// keep working on their own; P1 switches to the API during integration.
-export const invoiceVeilApi: InvoiceVeilApi = import.meta.env.VITE_INVOICE_API === 'http'
-  ? createHttpApi()
-  : mockApi
+// The app uses the backend by default. Set VITE_INVOICE_API=mock only for the standalone mock demo.
+export const invoiceVeilApi: InvoiceVeilApi = import.meta.env.VITE_INVOICE_API === 'mock'
+  ? mockApi
+  : createHttpApi()

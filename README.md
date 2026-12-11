@@ -207,7 +207,7 @@ This section covers **P5 (frontend and research)** on branch `p5-frontend`.
 **Done**
 - All Must screens on `apps/web/src/lib/mock-api.ts`: upload and extraction review, buyer approval, proof panel, sealed quotes, offer comparison with net cash, document disclosure, pledge signing, payment instructions, slip upload, lender confirmation, balance, close.
 - Rejected second financing shown as a red "Cardano rejected" panel (`ChainRejection`); demo button in mock mode only.
-- With `VITE_INVOICE_API=http` every screen runs on the real API (`http-api.ts`, owned by P2).
+- Every screen uses the API by default (`http-api.ts`); set `VITE_INVOICE_API=mock` for the standalone mock demo.
 - Wallet button connects a CIP-30 wallet through Mesh `BrowserWallet` (read only: address and tADA balance).
 - Proof progress and chain entries come only from `InvoiceVeilApi` data. Mock USD minimum is 100,000 minor units (`MIN1K_USD_V1`).
 - Component tests for supplier, lender and buyer workflows (`*.test.tsx` next to each feature, helper in `apps/web/src/test/dom.ts`). Web: 36 tests; lint and build pass.
@@ -224,7 +224,7 @@ This section covers **P5 (frontend and research)** on branch `p5-frontend`.
 - `apps/web/package.json` (Mesh dependency) is not committed although the lockfile expects it, so `pnpm install --frozen-lockfile` fails on a fresh clone until it is.
 - `docker-compose.yml` has an uncommitted change that maps Postgres to host port 5433; the Ports table below says 5432.
 - The API does not build until `pnpm --filter api db:generate` has run (`src/generated/` is not committed).
-- `vite.config.ts` uses `strictPort`, so a second `pnpm --filter web dev` fails with "Port 5173 is already in use". Stop the first one. `VITE_INVOICE_API` is read at start, so restart to switch between mock and API mode.
+- `vite.config.ts` uses `strictPort`, so a second `pnpm --filter web dev` fails with "Port 5173 is already in use". Stop the first one. `VITE_INVOICE_API` is read at start, so restart to switch between API and mock mode.
 
 **Rules that matter when editing**
 - Follow `CLAUDE.md`. Never change `docs/interfaces.md` or the types in `packages/shared/src` without the user's OK. The web app talks to the backend only through `InvoiceVeilApi` in `apps/web/src/lib/api.ts`.
@@ -288,7 +288,7 @@ Check http://localhost:4000/health. It should show `"database":"connected"` and 
 Terminal 2:
 
 ```bash
-VITE_INVOICE_API=http pnpm --filter web dev
+pnpm --filter web dev
 ```
 
 Every screen now uses the API: PostgreSQL, the extraction service, and the chains. `CHAIN_MODE=fake` (the default)

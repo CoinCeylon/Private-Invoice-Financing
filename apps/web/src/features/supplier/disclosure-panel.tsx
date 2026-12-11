@@ -11,7 +11,7 @@ const pledgedStatuses = new Set<InvoiceStatus>([
 ])
 
 // The real API only refuses a second pledge on `sign-pledge`, so this demo control is for the mock.
-const demoControl = import.meta.env.VITE_INVOICE_API !== 'http'
+const demoControl = import.meta.env.VITE_INVOICE_API === 'mock'
 
 /** Who can open the documents, and where the pledge stands, once the supplier has chosen a lender. */
 export function DisclosurePanel({ invoice, actions }: { invoice: SupplierInvoice; actions: InvoiceActions }) {
