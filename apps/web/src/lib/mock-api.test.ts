@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ChainRejectionError, isChainRejection } from './chain-rejection'
 import { relativeDate } from './dates'
 import { createMockApi } from './mock-api'
 import { offerA, offerB, sampleId } from './mock-fixtures'
@@ -88,8 +89,31 @@ describe('mock invoice workflow', () => {
     await api.act('lender-a', id, { type: 'quote', terms: offerA })
     await api.act('supplier', id, { type: 'select-offer', lender: 'lender-a' })
 
-    await expect(api.act('lender-a', id, { type: 'sign-pledge' })).rejects.toThrow(/already financed/)
+    const refusal = await api.act('lender-a', id, { type: 'sign-pledge' }).catch((error: unknown) => error)
+    expect(refusal).toBeInstanceOf(ChainRejectionError)
+    expect(refusal).toMatchObject({ message: expect.stringMatching(/already financed/) })
     expect(await api.getInvoice('supplier', id)).toMatchObject({ status: 'Offer selected' })
+  })
+
+  it('rejects a second financing of a pledged invoice and changes nothing', async () => {
+    const time = Date.parse('2026-11-21T12:00:00Z')
+    const api = createMockApi({ latency: 0, now: () => time })
+    await api.act('supplier', sampleId, { type: 'select-offer', lender: 'lender-a' })
+    await api.act('lender-a', sampleId, { type: 'sign-pledge' })
+    const before = JSON.stringify(await api.getInvoice('supplier', sampleId))
+
+    const refusal = await api.act('supplier', sampleId, { type: 'select-offer', lender: 'lender-b' })
+      .catch((error: unknown) => error)
+    expect(isChainRejection(refusal)).toBe(true)
+    expect(refusal).toMatchObject({ message: expect.stringMatching(/already pledged to Lender A/) })
+    expect(JSON.stringify(await api.getInvoice('supplier', sampleId))).toBe(before)
+    expect(await api.getInvoice('lender-b', sampleId)).toMatchObject({ financing: null })
+  })
+
+  it('tells a chain refusal from other errors by its wording', () => {
+    expect(isChainRejection(new Error('Cardano rejected the pledge because this invoice is already financed.'))).toBe(true)
+    expect(isChainRejection(new Error('This offer is no longer available for selection.'))).toBe(false)
+    expect(isChainRejection('Cardano rejected')).toBe(false)
   })
 
   it('keeps the late penalty split and default fixture within their role views', async () => {
@@ -101,5 +125,11 @@ describe('mock invoice workflow', () => {
       financing: { lenderPenalty: amountIn('LKR', 46_500) },
     })
     expect(await api.getInvoice('lender-b', 'INV-2026-0029')).toMatchObject({ status: 'Defaulted' })
+  })
+
+  it('uses the USD 1,000 minimum for USD invoices', async () => {
+    const api = createMockApi({ latency: 0 })
+    expect(await api.getInvoice('supplier', 'INV-2026-0044')).toMatchObject({ proofMinimum: amountIn('USD', 100_000) })
+    expect(await api.getInvoice('supplier', sampleId)).toMatchObject({ proofMinimum: amountIn('LKR', 10_000_000) })
   })
 })

@@ -1,5 +1,6 @@
 import { Link, useParams, useSearch } from '@tanstack/react-router'
 import { BadgeCheck, Clock3, Link2 } from 'lucide-react'
+import { ChainRejection } from '../../components/chain-rejection'
 import { ChainChip } from '../../components/chain-chip'
 import { LedgerMessage, LoadingLedger, Notice, PageIntro, Panel, StatusBadge } from '../../components/ui/ledger'
 import { VeiledAmount } from '../../components/veiled-amount'
@@ -115,6 +116,9 @@ function InvoiceDetailView({ role, invoiceId }: { role: Role; invoiceId: string 
           <InvoiceFacts key={`${invoice.id}-facts`} invoice={invoice} />
           <div className="detail-grid">
             <div className="workflow-stack" key={`${invoice.id}-${role}`}>
+              {actions.rejection && (
+                <ChainRejection message={actions.rejection} status={invoice.status} onDismiss={actions.dismissRejection} />
+              )}
               {actions.error && <Notice tone="error" title={actions.error} />}
               {invoice.status === 'Defaulted' && <DefaultRecord invoice={invoice} />}
               {invoice.viewer === 'supplier' ? <SupplierWorkflow invoice={invoice} actions={actions} />

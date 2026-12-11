@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import type { InvoiceAction } from '../../lib/api'
+import { isChainRejection } from '../../lib/chain-rejection'
 import { invoiceVeilApi } from '../../lib/http-api'
 import type { Role } from '../../lib/roles'
 
@@ -34,14 +35,17 @@ export function useInvoiceActions(role: Role, id: string) {
       ])
     },
     onError: (error) => {
-      toast.error(error.message)
+      // A refusal from the chain gets its own panel on the page, so it is not repeated as a toast.
+      if (!isChainRejection(error)) toast.error(error.message)
     },
   })
 
   return {
     run: mutation.mutate,
     busy: mutation.isPending,
-    error: mutation.error?.message,
+    error: isChainRejection(mutation.error) ? undefined : mutation.error?.message,
+    rejection: isChainRejection(mutation.error) ? mutation.error?.message : undefined,
+    dismissRejection: mutation.reset,
   }
 }
 

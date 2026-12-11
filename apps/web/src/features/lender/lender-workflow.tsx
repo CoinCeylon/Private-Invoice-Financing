@@ -18,6 +18,11 @@ export function LenderWorkflow({ invoice, actions }: { invoice: LenderInvoice; a
   if (!financing || !ownOffer) {
     return (
       <>
+        {ownOffer && !invoice.canQuote && (
+          <Notice title="Your quote was not selected">
+            The supplier chose another lender. The invoice documents stay sealed and are not shown to you.
+          </Notice>
+        )}
         <QuotePanel invoice={invoice} actions={actions} />
         <TrackRecord buyer={invoice.buyer} record={invoice.trackRecord} />
       </>
