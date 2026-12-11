@@ -10,12 +10,24 @@ Inside the dev container, from the repository root:
 
 ```bash
 pnpm --filter @invoice-veil/shared build
+pnpm --filter api db:generate
 pnpm --filter api exec prisma migrate deploy
-pnpm --filter api db:seed       # fictional demo data; restart the API afterwards
 pnpm --filter api dev           # http://localhost:4000/health
-pnpm --filter api test          # needs DATABASE_URL: each test file makes and drops its own database
 pnpm --filter api typecheck     # sources and tests
 ```
+
+There is no demo seed. Register supplier, buyer, or lender accounts from the web login page. Supplier accounts
+start pending and require manager approval before invoice upload. Buyers and lenders are active on registration.
+Only the software owner can create managers, and managers can approve suppliers or restrict supplier, buyer, and
+lender accounts.
+
+The API loads `apps/api/.env` first and uses the repository root `.env` for values that are missing or blank. Restart the API after changing either file.
+
+Before starting the API, set `BANK_DETAILS_ENCRYPTION_KEY` to a persistent 32-byte hex key (`openssl rand -hex 32`). Lender payout details are encrypted at rest with this key; losing or changing it makes existing payout details unreadable.
+
+To create the first owner account, set a one-time `ADMIN_BOOTSTRAP_TOKEN` in the API environment, open the login
+page, choose **First-time admin setup**, and enter that token with the owner's account details. Remove the token from
+the environment after setup. Later administrators can only be created by the existing owner workflow.
 
 The Docker image is `apps/api/Dockerfile` (build from the repository root); it applies migrations on start.
 
@@ -26,28 +38,30 @@ The Docker image is `apps/api/Dockerfile` (build from the repository root); it a
 | `CHAIN_MODE` | `fake` | `fake`: `FakeRegistry` + `FakeProver`. `real`: P3's and P4's libraries (not wired yet, see below) |
 | `PORT` | `4000` | |
 | `INDEXER_INTERVAL_MS` | `5000` | how often the chain event indexer polls |
+| `ADMIN_BOOTSTRAP_TOKEN` | unset | one-time secret required to create the first admin; remove it after setup |
+| `BANK_DETAILS_ENCRYPTION_KEY` | unset | persistent 32-byte hex key for encrypting lender payout details at rest |
 
 ## Routes
 
-Every route takes `?role=supplier|buyer|lender-a|lender-b`. Errors are `{ "error": "<sentence>", "code": "..." }`.
+Finance routes require the session cookie from `/auth/login`; the `role` query is checked against that account.
+Errors are `{ "error": "<sentence>", "code": "..." }`.
 
 | Route | Does |
 |---|---|
 | `GET /ledger-snapshot` | most recently updated registered invoice the role can see; 404 if none |
 | `GET /invoices` | `InvoiceSummary[]` the role can see |
 | `GET /invoices/:id` | `InvoiceDetail` for the role; 404 when missing or not visible (never says which) |
-| `POST /invoices` | supplier upload, multipart with optional `file` (PDF, PNG, JPEG, at most 10 MB) → 201 `{ id }` |
+| `POST /invoices` | approved supplier upload, multipart with required `file` and `buyerId` → 201 `{ id }` |
 | `POST /invoices/:id/actions` | an `InvoiceAction` as JSON → 204. Slip file: multipart with `action` (JSON string) and `file` |
 | `GET /invoices/:id/documents/:kind` | the stored file (`invoice`, `purchase-order`, `delivery-receipt`, `slip`), same visibility as the data |
 | `GET /health` | database status and `chainMode` |
-| `POST /extract/invoice` | pass-through to the extraction service, for trying the reader alone |
-
-```bash
-curl -F file=@services/extraction/samples/invoice_0042.pdf "localhost:4000/invoices?role=supplier"
-curl -X POST -H 'content-type: application/json' "localhost:4000/invoices/INV-2026-0042/actions?role=buyer" \
-  -d '{"type":"approve","amount":{"minorUnits":12000000,"currency":"LKR"},"acceptedTerms":true}'
-curl "localhost:4000/invoices/INV-2026-0042?role=lender-b"
-```
+| `POST /extract/invoice` | authenticated approved-supplier pass-through to the extraction service |
+| `POST /auth/register` | creates a supplier, buyer, or lender organization account; suppliers start pending |
+| `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | email/password session management |
+| `POST /auth/bootstrap-admin` | one-time owner setup, gated by `ADMIN_BOOTSTRAP_TOKEN` |
+| `GET /organizations/buyers` | active buyer organizations available to an approved supplier |
+| `GET /management/accounts`, `PATCH /management/accounts/:id` | manager/admin account approval and restriction |
+| `POST /management/managers` | admin-only manager creation |
 
 ## Where things are
 
@@ -60,7 +74,7 @@ curl "localhost:4000/invoices/INV-2026-0042?role=lender-b"
 | `src/indexer.ts` | chain event indexer (`listEvents` → `chain_events`, upsert on `tx_id, kind`) |
 | `src/chain.ts` | `CHAIN_MODE` wiring |
 | `src/startup.ts` | rebuilds the fake chains from the database; clears work a restart interrupted |
-| `prisma/seed.ts` | four organizations, PO-7781 and GRN-3309 (LKR 120,000), INV-2026-0042 (LKR 150,000) awaiting review, six paid invoices for the track record |
+| `src/auth.ts` | password hashing, HTTP-only sessions, registration, first-admin bootstrap, account management |
 
 ## How it behaves (notes for integration)
 
@@ -82,21 +96,20 @@ curl "localhost:4000/invoices/INV-2026-0042?role=lender-b"
   check before signing the pledge.
 - **Opening check** (`financing.commitmentVerified`, and required by `sign-pledge`): recomputes the commitment from
   the disclosed fields, the salt and the SHA-256 of the stored file, and compares it with Cardano.
-- **Payment instruction**: the payee is read from the Cardano entry, not the database. The reference is
-  `INV-<last 4 of the invoice>-<01 for Lender A, 02 for Lender B>`, the form the slip reader recognises.
-- **Upload without a file** ("Use sample invoice") stores a generated, fictional sample PDF with sample extraction
-  results (LKR 150,000 against PO-7781), without calling the extraction service.
-- **Slips**: an uploaded slip goes to `/extract/slip` with the instruction; the web app's demo slips are decided as
-  in the mock. Reading happens after the request answers; the web app polls while the result is `pending`.
+- **Payment instruction**: the payee is checked against the Cardano entry, and bank details come from the selected
+  lender organization's account profile.
+- **Slips**: an uploaded slip goes to `/extract/slip` with the instruction. Reading happens after the request
+  answers; the web app polls while the result is `pending`.
 
 ## Known limits
 
 - `CHAIN_MODE=real` uses the Cardano Preprod registry and Midnight prover. Set `BLOCKFROST_PROJECT_ID`, all four
   `CARDANO_*_MNEMONIC` variables, `MIDNIGHT_WALLET_SEED`, and `MIDNIGHT_CONTRACT_ADDRESS` in the API environment.
-  These must be testnet-only demo wallets; the API signs Cardano transactions server-side for the selected demo role.
+  These must be dedicated testnet wallets; the API currently signs transactions with platform-managed test wallets.
 - The real Cardano adapter currently uses Blockfrost Preprod. Midnight settings and endpoint overrides are documented
   in the repository `.env.example` and `docs/interfaces.md` § 9.
 - Late payments, penalties and Defaulted (Stage 3) are not built: `late`, `supplierPenalty` and `lenderPenalty`
   are always null and no action leads to `Late` or `Defaulted`.
-- No sign-in: the `role` query parameter decides who is acting.
+- `CHAIN_MODE=fake` remains the local default. Cardano signing wallets are still configured as server-side test wallets,
+  so assigning a newly registered lender to an on-chain signing identity requires a separate wallet-onboarding change.
 - In fake mode the chains live in memory; the API replays the database into them when it starts.

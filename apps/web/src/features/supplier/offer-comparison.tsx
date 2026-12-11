@@ -5,7 +5,6 @@ import { LedgerMessage, Panel } from '../../components/ui/ledger'
 import type { SupplierInvoice } from '../../lib/api'
 import { formatMoney, formatRate } from '../../lib/money'
 import { bestOffer, calculateOffer } from '../../lib/offers'
-import { participants } from '../../lib/roles'
 import type { InvoiceActions } from '../invoice/queries'
 
 export function OfferComparison({ invoice, actions }: { invoice: SupplierInvoice; actions: InvoiceActions }) {
@@ -20,7 +19,7 @@ export function OfferComparison({ invoice, actions }: { invoice: SupplierInvoice
         <div className="offer-grid">
           {invoice.offers.map((offer) => {
             const figures = calculateOffer(amount, offer)
-            const name = participants[offer.lender].name
+            const name = offer.lenderName ?? 'Lender'
             const selected = invoice.selectedLender === offer.lender
 
             return (

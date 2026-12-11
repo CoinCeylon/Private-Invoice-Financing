@@ -20,7 +20,7 @@ export const invoiceInclude = {
     take: 1,
     select: { id: true, fileName: true, contentType: true, extraction: true, lowConfidence: true },
   },
-  listing: { include: { offers: { orderBy: { createdAt: "asc" } } } },
+  listing: { include: { offers: { include: { lender: { select: { name: true } } }, orderBy: { createdAt: "asc" } } } },
   payments: { include: { to: { select: { name: true } }, slipDocument: { select: { fileName: true } } } },
   statusChanges: { orderBy: { createdAt: "asc" } },
   chainEvents: { orderBy: { createdAt: "asc" } },
@@ -31,6 +31,7 @@ type InvoiceRow = Prisma.InvoiceGetPayload<{ include: typeof invoiceInclude }>;
 export interface OfferState {
   id: string;
   lender: LenderRole;
+  lenderName?: string;
   advanceBps: number;
   feeBps: number;
   recourseBps: number;
@@ -110,6 +111,7 @@ export interface InvoiceState {
   listingId: string | null;
   offers: OfferState[];
   selectedLender: LenderRole | null;
+  selectedLenderName?: string | null;
   invoiceKey: string | null;
   documentHash: string | null;
   salt: string | null;
@@ -144,7 +146,7 @@ function currency(value: string): Currency {
 
 function lenderRole(organizationId: string): LenderRole | null {
   const role = roleForOrganization(organizationId);
-  return role && isLenderRole(role) ? role : null;
+  return role && isLenderRole(role) ? role : organizationId as LenderRole;
 }
 
 function slipResult(value: string | null): BuyerPaymentState["slip"]["result"] {
@@ -164,7 +166,7 @@ export function toInvoiceState(row: InvoiceRow): InvoiceState {
   const receipt = po?.deliveryReceipts[0] ?? null;
   const offers = (row.listing?.offers ?? []).flatMap((offer): OfferState[] => {
     const lender = lenderRole(offer.lenderId);
-    return lender ? [{ id: offer.id, lender, advanceBps: offer.advanceBps, feeBps: offer.feeBps, recourseBps: offer.recourseBps }] : [];
+    return lender ? [{ id: offer.id, lender, lenderName: offer.lender.name, advanceBps: offer.advanceBps, feeBps: offer.feeBps, recourseBps: offer.recourseBps }] : [];
   });
   const selected = row.listing?.selectedOfferId
     ? offers.find(({ id }) => id === row.listing?.selectedOfferId) ?? null
@@ -215,6 +217,7 @@ export function toInvoiceState(row: InvoiceRow): InvoiceState {
     listingId: row.listing?.id ?? null,
     offers,
     selectedLender: selected?.lender ?? null,
+    selectedLenderName: selected?.lenderName ?? null,
     invoiceKey: row.invoiceKey,
     documentHash: row.documentHash,
     salt: row.salt,
@@ -263,27 +266,29 @@ export async function loadInvoice(db: Db, reference: string): Promise<InvoiceSta
 }
 
 /** The invoices a role may see at all. Must agree with `canView` in views.ts (tested). */
-export function visibleTo(role: Role): Prisma.InvoiceWhereInput {
+export function visibleTo(role: Role, organizationId: string = demoOrganizations[role].id): Prisma.InvoiceWhereInput {
   switch (role) {
     case "supplier":
-      return { supplierId: demoOrganizations.supplier.id };
+      return { supplierId: organizationId };
     case "buyer":
-      return { buyerId: demoOrganizations.buyer.id, status: { not: "DRAFT" } };
+      return { buyerId: organizationId, status: { not: "DRAFT" } };
     case "lender-a":
     case "lender-b":
       // The selected lender always has an offer, so "has an offer" covers it.
       return {
         OR: [
           { status: { in: listingStatusCodes } },
-          { listing: { offers: { some: { lenderId: demoOrganizations[role].id } } } },
+          { listing: { offers: { some: { lenderId: organizationId } } } },
         ],
       };
   }
 }
 
-export async function listInvoices(db: Db, role: Role, where: Prisma.InvoiceWhereInput = {}): Promise<InvoiceState[]> {
+export async function listInvoices(
+  db: Db, role: Role, where: Prisma.InvoiceWhereInput = {}, organizationId?: string,
+): Promise<InvoiceState[]> {
   const rows = await db.invoice.findMany({
-    where: { AND: [visibleTo(role), where] },
+    where: { AND: [visibleTo(role, organizationId ?? demoOrganizations[role].id), where] },
     include: invoiceInclude,
     orderBy: { createdAt: "desc" },
   });

@@ -17,6 +17,20 @@ enum OrgRole {
   LENDER
 }
 
+enum AccountRole {
+  SUPPLIER
+  BUYER
+  LENDER
+  MANAGER
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
 enum MemberRole {
   ADMIN
   MEMBER
@@ -47,9 +61,13 @@ model Organization {
   id        String   @id @default(uuid())
   name      String
   role      OrgRole
+  bankName  String?  @map("bank_name")
+  bankBranch String? @map("bank_branch")
+  bankAccount String? @map("bank_account")
   createdAt DateTime @default(now()) @map("created_at")
 
   memberships        Membership[]
+  users              UserAccount[]
   invoicesAsSupplier Invoice[]       @relation("SupplierInvoices")
   invoicesAsBuyer    Invoice[]       @relation("BuyerInvoices")
   documents          Document[]
@@ -59,6 +77,37 @@ model Organization {
   paymentsReceived   Payment[]       @relation("PaymentsTo")
 
   @@map("organizations")
+}
+
+model UserAccount {
+  id             String        @id @default(uuid())
+  email          String        @unique
+  displayName    String        @map("display_name")
+  passwordHash   String        @map("password_hash")
+  role           AccountRole
+  status         AccountStatus @default(ACTIVE)
+  organizationId String?       @map("organization_id")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  sessions     AuthSession[]
+
+  @@index([role, status])
+  @@map("user_accounts")
+}
+
+model AuthSession {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique @map("token_hash") @db.Char(64)
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user UserAccount @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("auth_sessions")
 }
 
 /// A person acting for an organization. Not used for sign-in yet (the role switcher picks the organization).

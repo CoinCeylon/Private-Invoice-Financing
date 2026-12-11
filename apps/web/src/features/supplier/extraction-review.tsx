@@ -34,14 +34,14 @@ export function ExtractionReview({ invoice, actions }: { invoice: SupplierInvoic
   const difference = Math.abs(extracted.minorUnits - expected.minorUnits)
 
   return (
-    <Panel title="Review extracted fields" subtitle="Check the simulated extraction before sending it to the buyer.">
+    <Panel title="Review extracted fields" subtitle="Check the extracted fields before sending the invoice to the buyer.">
       {difference > 0 && extracted.currency === expected.currency && (
         <Notice tone="warning" title={`${formatMoney(amountIn(expected.currency, difference))} difference`}>
           The extracted invoice total differs from the purchase order total of <span className="mono">{formatMoney(expected)}</span>.
         </Notice>
       )}
       <div className="review-grid">
-        <Document document={documents.invoice} title="Invoice" />
+        <Document document={documents.invoice} title="Invoice" supplier={invoice.supplier ?? 'Supplier'} buyer={invoice.buyer} />
         <form className="form-stack" noValidate onSubmit={handleSubmit((value) => actions.run({
           type: 'submit-for-review',
           fields: {

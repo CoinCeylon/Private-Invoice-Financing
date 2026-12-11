@@ -3,7 +3,6 @@ import type { DocumentKind } from '@invoice-veil/shared'
 import type {
   InvoiceAction, InvoiceDetail, InvoiceDocuments, InvoiceSummary, InvoiceVeilApi, LedgerSnapshot,
 } from './api'
-import { invoiceVeilApi as mockApi } from './mock-api'
 import type { Role } from './roles'
 
 /** Previews that can carry the stored file, and the document route kind for each. */
@@ -115,9 +114,10 @@ export function createHttpApi(baseUrl = '/api'): InvoiceVeilApi {
       if (documents) await attachFiles(role, id, documents)
       return invoice
     },
-    async uploadInvoice(role, file) {
+    async uploadInvoice(role, file, buyerId) {
       const body = new FormData()
       if (file) body.append('file', file, file.name)
+      if (buyerId) body.append('buyerId', buyerId)
       const response = await ok(await request(routes.invoices, role, { method: 'POST', body }))
       const { id } = await response.json() as { id: string }
       return id
@@ -131,7 +131,5 @@ export function createHttpApi(baseUrl = '/api'): InvoiceVeilApi {
   }
 }
 
-// The app uses the backend by default. Set VITE_INVOICE_API=mock only for the standalone mock demo.
-export const invoiceVeilApi: InvoiceVeilApi = import.meta.env.VITE_INVOICE_API === 'mock'
-  ? mockApi
-  : createHttpApi()
+// The application always uses its authenticated API; mock-api remains test-only.
+export const invoiceVeilApi: InvoiceVeilApi = createHttpApi()

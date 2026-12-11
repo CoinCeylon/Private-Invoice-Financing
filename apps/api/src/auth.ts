@@ -1,0 +1,246 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import type { Request, Response } from "express";
+import type { AccountStatus, PrismaClient, UserAccount } from "./generated/prisma/client.js";
+import { forbidden, invalidInput, notFound, requireThat } from "./errors.js";
+
+const scrypt = promisify(scryptCb);
+const sessionCookie = "invoice_veil_session";
+const sessionDays = 7;
+const passwordMinLength = 12;
+
+export type AccountWithOrganization = UserAccount & { organization: { id: string; name: string; role: string } | null };
+
+export function publicAccount(account: AccountWithOrganization) {
+  return {
+    id: account.id,
+    email: account.email,
+    name: account.displayName,
+    role: account.role,
+    status: account.status,
+    organization: account.organization ? { id: account.organization.id, name: account.organization.name } : null,
+  };
+}
+
+function cookieToken(req: Request): string | null {
+  const cookies = req.headers.cookie?.split(";") ?? [];
+  const item = cookies.map((part) => part.trim()).find((part) => part.startsWith(`${sessionCookie}=`));
+  if (!item) return null;
+  try {
+    return decodeURIComponent(item.slice(sessionCookie.length + 1));
+  } catch {
+    return null;
+  }
+}
+
+function tokenHash(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function setCookie(res: Response, token: string) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `${sessionCookie}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${sessionDays * 86400}${secure}`);
+}
+
+export function clearAuthCookie(res: Response) {
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+  res.setHeader("Set-Cookie", `${sessionCookie}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+}
+
+export async function accountForRequest(prisma: PrismaClient, req: Request): Promise<AccountWithOrganization | null> {
+  const token = cookieToken(req);
+  if (!token) return null;
+  const session = await prisma.authSession.findUnique({ where: { tokenHash: tokenHash(token) }, include: { user: { include: { organization: true } } } });
+  if (!session) return null;
+  if (session.expiresAt <= new Date()) {
+    await prisma.authSession.delete({ where: { id: session.id } });
+    return null;
+  }
+  if (session.user.status === "SUSPENDED") return null;
+  return session.user;
+}
+
+export async function requireAccount(prisma: PrismaClient, req: Request): Promise<AccountWithOrganization> {
+  const account = await accountForRequest(prisma, req);
+  requireThat(account, () => forbidden("Sign in to continue."));
+  return account!;
+}
+
+async function passwordHash(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const derived = await scrypt(password, salt, 64) as Buffer;
+  return `scrypt$${salt.toString("hex")}$${derived.toString("hex")}`;
+}
+
+async function passwordMatches(password: string, stored: string): Promise<boolean> {
+  const [algorithm, saltHex, hashHex] = stored.split("$");
+  if (algorithm !== "scrypt" || !/^[0-9a-f]{32}$/.test(saltHex ?? "") || !/^[0-9a-f]{128}$/.test(hashHex ?? "")) return false;
+  const expected = Buffer.from(hashHex, "hex");
+  const actual = await scrypt(password, Buffer.from(saltHex, "hex"), expected.length) as Buffer;
+  return timingSafeEqual(expected, actual);
+}
+
+function text(value: unknown, maxLength: number): string | null {
+  return typeof value === "string" && value.trim().length > 0 && value.trim().length <= maxLength
+    ? value.trim()
+    : null;
+}
+
+function email(value: unknown): string | null {
+  const result = text(value, 254)?.toLowerCase();
+  return result && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result) ? result : null;
+}
+
+function bankEncryptionKey(): Buffer {
+  const value = process.env.BANK_DETAILS_ENCRYPTION_KEY?.trim() ?? "";
+  if (!/^[0-9a-f]{64}$/i.test(value)) {
+    throw invalidInput("Lender registration is unavailable until BANK_DETAILS_ENCRYPTION_KEY is configured.");
+  }
+  return Buffer.from(value, "hex");
+}
+
+export function encryptBankDetail(value: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", bankEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return `v1.${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${encrypted.toString("base64url")}`;
+}
+
+export function decryptBankDetail(value: string): string {
+  const [version, ivText, tagText, encryptedText] = value.split(".");
+  if (version !== "v1" || !ivText || !tagText || !encryptedText) throw new Error("Invalid encrypted lender payout data.");
+  const decipher = createDecipheriv("aes-256-gcm", bankEncryptionKey(), Buffer.from(ivText, "base64url"));
+  decipher.setAuthTag(Buffer.from(tagText, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(encryptedText, "base64url")), decipher.final()]).toString("utf8");
+}
+
+function password(value: unknown): string | null {
+  return typeof value === "string" && value.length >= passwordMinLength && value.length <= 200 ? value : null;
+}
+
+async function newSession(prisma: PrismaClient, account: UserAccount, res: Response) {
+  const token = randomBytes(32).toString("base64url");
+  await prisma.authSession.create({ data: {
+    tokenHash: tokenHash(token), userId: account.id, expiresAt: new Date(Date.now() + sessionDays * 86_400_000),
+  } });
+  setCookie(res, token);
+}
+
+export async function registerAccount(prisma: PrismaClient, body: unknown, res: Response) {
+  if (!body || typeof body !== "object") throw invalidInput("Enter your account details.");
+  const value = body as Record<string, unknown>;
+  const name = text(value.name, 120);
+  const emailAddress = email(value.email);
+  const orgName = text(value.organization, 160);
+  const bankName = text(value.bankName, 120);
+  const bankBranch = text(value.bankBranch, 120);
+  const bankAccount = text(value.bankAccount, 64);
+  const pass = password(value.password);
+  const role = value.role;
+  if (!name || !emailAddress || !orgName || !pass) throw invalidInput(`Enter a name, valid email, organization, and password of at least ${passwordMinLength} characters.`);
+  if (role !== "SUPPLIER" && role !== "BUYER" && role !== "LENDER") throw invalidInput("Choose Supplier, Buyer, or Lender for a new account.");
+  if (role === "LENDER" && (!bankName || !bankBranch || !bankAccount)) {
+    throw invalidInput("Lender accounts need a bank name, branch, and account number for payment instructions.");
+  }
+  const organizationRole = role;
+  try {
+    const account = await prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.create({ data: {
+        name: orgName, role: organizationRole,
+        ...(role === "LENDER" ? {
+          bankName: encryptBankDetail(bankName!), bankBranch: encryptBankDetail(bankBranch!), bankAccount: encryptBankDetail(bankAccount!),
+        } : {}),
+      } });
+      return tx.userAccount.create({ data: {
+        email: emailAddress, displayName: name, passwordHash: await passwordHash(pass), role,
+        status: role === "SUPPLIER" ? "PENDING" : "ACTIVE", organizationId: organization.id,
+      }, include: { organization: true } });
+    });
+    if (account.status === "ACTIVE") await newSession(prisma, account, res);
+    return publicAccount(account);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+      throw invalidInput("An account with this email already exists.");
+    }
+    throw error;
+  }
+}
+
+export async function login(prisma: PrismaClient, body: unknown, res: Response) {
+  if (!body || typeof body !== "object") throw invalidInput("Enter your email and password.");
+  const value = body as Record<string, unknown>;
+  const emailAddress = email(value.email);
+  const pass = typeof value.password === "string" ? value.password : "";
+  const account = emailAddress ? await prisma.userAccount.findUnique({ where: { email: emailAddress }, include: { organization: true } }) : null;
+  if (!account || !(await passwordMatches(pass, account.passwordHash))) throw forbidden("Email or password is incorrect.");
+  if (account.status === "SUSPENDED") throw forbidden("This account has been suspended. Contact a manager.");
+  if (account.status === "PENDING") throw forbidden("Your supplier account is waiting for manager approval.");
+  await newSession(prisma, account, res);
+  return publicAccount(account);
+}
+
+export async function logout(prisma: PrismaClient, req: Request, res: Response) {
+  const token = cookieToken(req);
+  if (token) await prisma.authSession.deleteMany({ where: { tokenHash: tokenHash(token) } });
+  clearAuthCookie(res);
+}
+
+export async function bootstrapAdmin(prisma: PrismaClient, req: Request, res: Response, body: unknown) {
+  const configured = process.env.ADMIN_BOOTSTRAP_TOKEN;
+  const supplied = req.get("x-admin-bootstrap-token") ?? "";
+  const configuredBytes = Buffer.from(configured ?? "");
+  const suppliedBytes = Buffer.from(supplied);
+  requireThat(configured && suppliedBytes.length === configuredBytes.length && timingSafeEqual(suppliedBytes, configuredBytes),
+    () => forbidden("Admin bootstrap is unavailable or the token is invalid."));
+  const adminCount = await prisma.userAccount.count({ where: { role: "ADMIN" } });
+  requireThat(adminCount === 0, () => forbidden("An administrator already exists."));
+  if (!body || typeof body !== "object") throw invalidInput("Enter administrator details.");
+  const value = body as Record<string, unknown>;
+  const name = text(value.name, 120);
+  const emailAddress = email(value.email);
+  const pass = password(value.password);
+  if (!name || !emailAddress || !pass) throw invalidInput(`Enter a name, valid email, and password of at least ${passwordMinLength} characters.`);
+  const account = await prisma.userAccount.create({ data: {
+    email: emailAddress, displayName: name, passwordHash: await passwordHash(pass), role: "ADMIN", status: "ACTIVE",
+  }, include: { organization: true } });
+  await newSession(prisma, account, res);
+  return publicAccount(account);
+}
+
+export async function adminAccounts(prisma: PrismaClient, actor: AccountWithOrganization) {
+  requireThat(actor.role === "ADMIN" || actor.role === "MANAGER", () => forbidden("Managers or admins only."));
+  return prisma.userAccount.findMany({
+    where: actor.role === "MANAGER" ? { role: { in: ["SUPPLIER", "BUYER", "LENDER"] } } : {},
+    include: { organization: true }, orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function setAccountStatus(prisma: PrismaClient, actor: AccountWithOrganization, id: string, status: AccountStatus) {
+  requireThat(actor.role === "ADMIN" || actor.role === "MANAGER", () => forbidden("Managers or admins only."));
+  const target = await prisma.userAccount.findUnique({ where: { id } });
+  if (!target) throw notFound("Account not found.");
+  if (actor.role === "MANAGER") requireThat(target.role === "SUPPLIER" || target.role === "BUYER" || target.role === "LENDER",
+    () => forbidden("Managers can only manage supplier, buyer, and lender accounts."));
+  if (actor.role === "ADMIN") requireThat(target.role !== "ADMIN" || target.id !== actor.id,
+    () => forbidden("You cannot change your own administrator account."));
+  if (actor.role === "ADMIN") requireThat(target.role !== "ADMIN", () => forbidden("Admin accounts cannot be restricted here."));
+  if (target.role === "SUPPLIER" && target.status === "PENDING") requireThat(status === "ACTIVE" || status === "SUSPENDED",
+    () => invalidInput("A supplier must be approved or suspended."));
+  const updated = await prisma.userAccount.update({ where: { id }, data: { status }, include: { organization: true } });
+  if (status !== "ACTIVE") await prisma.authSession.deleteMany({ where: { userId: id } });
+  return publicAccount(updated);
+}
+
+export async function createManager(prisma: PrismaClient, actor: AccountWithOrganization, body: unknown) {
+  requireThat(actor.role === "ADMIN", () => forbidden("Only an admin can create managers."));
+  if (!body || typeof body !== "object") throw invalidInput("Enter manager details.");
+  const value = body as Record<string, unknown>;
+  const name = text(value.name, 120);
+  const emailAddress = email(value.email);
+  const pass = password(value.password);
+  if (!name || !emailAddress || !pass) throw invalidInput(`Enter a name, valid email, and password of at least ${passwordMinLength} characters.`);
+  const account = await prisma.userAccount.create({ data: {
+    email: emailAddress, displayName: name, passwordHash: await passwordHash(pass), role: "MANAGER", status: "ACTIVE",
+  }, include: { organization: true } });
+  return publicAccount(account);
+}

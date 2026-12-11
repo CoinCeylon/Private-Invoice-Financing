@@ -4,7 +4,7 @@
 // the mock. Status changes are compare-and-set (invoice-store.ts `transition`): two requests can never both
 // move an invoice out of the same status. Chain work runs through CardanoRegistry and MinimumValueProver.
 import {
-  actionRules, actionTypes, formatMinor, invoiceKey as invoiceKeyFor, isCurrency, lowConfidenceFields, randomHex32,
+  actionRules, actionTypes, invoiceKey as invoiceKeyFor, isCurrency, lowConfidenceFields, randomHex32,
   RegistryError, signAndSubmit, slipResult, thresholdFor,
 } from "@invoice-veil/shared";
 import type {
@@ -12,14 +12,14 @@ import type {
   ProofProgress, RegistryEntry, RegistryEventKind, StatusCode, ThresholdId, UnsignedTx,
 } from "@invoice-veil/shared";
 import { roleForKeyHash } from "./chain.js";
+import { decryptBankDetail } from "./auth.js";
 import { commitmentOpens } from "./checks.js";
 import type {
   InvoiceAction, InvoiceFields, LenderRole, PaymentInstruction, QuoteTerms, Role, SlipSource,
 } from "./contract.js";
 import { isLenderRole } from "./contract.js";
 import { addDays, dayToDate, isoDay, isValidDay } from "./dates.js";
-import { demoSlip, sampleInvoice } from "./demo-documents.js";
-import { demoOrganizations, lenderBankAccounts } from "./demo-organizations.js";
+import { demoOrganizations } from "./demo-organizations.js";
 import {
   alreadyFinanced, chainUnavailable, extractionFailed, forbidden, invalidInput, notFound, proofFailed, requireThat,
   wrongStatus,
@@ -82,9 +82,6 @@ function parseTerms(value: unknown): QuoteTerms {
 
 function parseSlipSource(value: unknown): SlipSource {
   if (isRecord(value) && value.kind === "upload") return { kind: "upload" };
-  if (isRecord(value) && value.kind === "demo" && typeof value.matches === "boolean") {
-    return { kind: "demo", matches: value.matches };
-  }
   throw malformed();
 }
 
@@ -100,7 +97,7 @@ export function parseAction(value: unknown): InvoiceAction {
     case "quote":
       return { type, terms: parseTerms(value.terms) };
     case "select-offer":
-      if (value.lender !== "lender-a" && value.lender !== "lender-b") throw malformed();
+      if (typeof value.lender !== "string" || value.lender.length > 100) throw malformed();
       return { type, lender: value.lender };
     case "upload-slip":
       return { type, source: parseSlipSource(value.source) };
@@ -121,16 +118,16 @@ function validAmount(amount: Money): boolean {
   return isCurrency(amount.currency) && Number.isSafeInteger(amount.minorUnits) && amount.minorUnits > 0;
 }
 
-function isActor(actor: Actor, role: Role, invoice: InvoiceState): boolean {
+function isActor(actor: Actor, role: Role, invoice: InvoiceState, organizationId?: string): boolean {
   switch (actor) {
     case "supplier":
-      return role === "supplier" && invoice.supplierId === demoOrganizations.supplier.id;
+      return role === "supplier" && invoice.supplierId === (organizationId ?? demoOrganizations.supplier.id);
     case "buyer":
-      return role === "buyer" && invoice.buyerId === demoOrganizations.buyer.id;
+      return role === "buyer" && invoice.buyerId === (organizationId ?? demoOrganizations.buyer.id);
     case "any-lender":
       return isLenderRole(role);
     case "selected-lender":
-      return isSelectedLender(role, invoice);
+      return isSelectedLender(role, invoice, organizationId);
   }
 }
 
@@ -474,10 +471,10 @@ async function generateProof(services: Services, invoice: InvoiceState, refused:
   services.jobs.run(`proof ${invoice.reference}`, () => prove(services, invoice.id, fields, salt, commitment, threshold.id));
 }
 
-async function quote(services: Services, role: LenderRole, invoice: InvoiceState, terms: QuoteTerms, refused: string) {
+async function quote(services: Services, role: LenderRole, organizationId: string, invoice: InvoiceState, terms: QuoteTerms, refused: string) {
   requireThat(validQuote(terms),
     () => invalidInput("Enter valid quote percentages. Advance and fee together cannot exceed 100%."));
-  const lenderId = demoOrganizations[role].id;
+  const lenderId = organizationId;
   await commit(services, invoice, "OFFERS_RECEIVED", refused, async (tx) => {
     const listing = await tx.listing.upsert({ where: { invoiceId: invoice.id }, create: { invoiceId: invoice.id }, update: {} });
     const sealed = { advanceBps: terms.advanceBps, feeBps: terms.feeBps, recourseBps: terms.recourseBps };
@@ -489,7 +486,7 @@ async function quote(services: Services, role: LenderRole, invoice: InvoiceState
   });
 }
 
-async function selectOffer(services: Services, invoice: InvoiceState, lender: LenderRole, refused: string) {
+async function selectOffer(services: Services, invoice: InvoiceState, lender: string, refused: string) {
   const chosen = invoice.offers.find((offer) => offer.lender === lender);
   const listingId = invoice.listingId;
   requireThat(chosen && listingId && invoice.selectedLender === null, () => wrongStatus(refused));
@@ -526,20 +523,20 @@ async function signPledge(services: Services, role: LenderRole, invoice: Invoice
   await syncIndexer(services);
 }
 
-async function sendAdvance(services: Services, role: LenderRole, invoice: InvoiceState, refused: string) {
+async function sendAdvance(services: Services, role: LenderRole, organizationId: string, invoice: InvoiceState, refused: string) {
   requireThat(pledgeConfirmed(invoice), () => wrongStatus(refused));
   const { advance } = offerFigures(invoice.amountMinor, selectedOffer(invoice));
   await commit(services, invoice, "ADVANCE_PAID", refused, (tx) => tx.payment.create({
     data: {
-      invoiceId: invoice.id, kind: "ADVANCE", fromId: demoOrganizations[role].id, toId: invoice.supplierId,
+      invoiceId: invoice.id, kind: "ADVANCE", fromId: organizationId, toId: invoice.supplierId,
       amountMinor: advance, currency: invoice.currency, sentAt: services.now(),
     },
   }));
 }
 
-/** `INV-<last four of the reference>-<lender code>`: the form the slip reader recognises. */
-function paymentReference(invoice: InvoiceState, lender: LenderRole): string {
-  return `INV-${invoice.reference.slice(-4)}-${lenderBankAccounts[lender].code}`;
+/** Identifies the invoice and the payee organization in the transfer reference. */
+function paymentReference(invoice: InvoiceState, lenderOrganizationId: string): string {
+  return `INV-${invoice.reference.slice(-4)}-${lenderOrganizationId.replaceAll("-", "").slice(-6).toUpperCase()}`;
 }
 
 async function instructPayment(services: Services, invoice: InvoiceState, refused: string) {
@@ -553,12 +550,16 @@ async function instructPayment(services: Services, invoice: InvoiceState, refuse
   } catch (error) {
     chainFailure(error, "read the recorded lender");
   }
-  const payee = roleForKeyHash(chain, entry?.state === "Pledged" ? entry.lender : null);
-  requireThat(payee && isLenderRole(payee), () => wrongStatus("Cardano does not show a recorded lender for this invoice."));
-  const account = lenderBankAccounts[payee];
+  const chainPayee = roleForKeyHash(chain, entry?.state === "Pledged" ? entry.lender : null);
+  const payeeId = invoice.selectedLender;
+  requireThat(chainPayee && isLenderRole(chainPayee) && payeeId, () => wrongStatus("Cardano does not show a recorded lender for this invoice."));
+  const account = await services.prisma.organization.findFirst({ where: { id: payeeId, role: "LENDER" } });
+  requireThat(account?.bankName && account.bankBranch && account.bankAccount,
+    () => wrongStatus("The selected lender has not provided complete bank details."));
   const data = {
-    fromId: invoice.buyerId, toId: demoOrganizations[payee].id, amountMinor: invoice.amountMinor, currency: invoice.currency,
-    bank: account.bank, branch: account.branch, account: account.account, reference: paymentReference(invoice, payee),
+    fromId: invoice.buyerId, toId: payeeId, amountMinor: invoice.amountMinor, currency: invoice.currency,
+    bank: decryptBankDetail(account.bankName), branch: decryptBankDetail(account.bankBranch),
+    account: decryptBankDetail(account.bankAccount), reference: paymentReference(invoice, payeeId),
     dueDate: dayToDate(dueDate),
   };
   await commit(services, invoice, "PAYMENT_INSTRUCTED", refused, (tx) => tx.payment.upsert({
@@ -573,19 +574,6 @@ interface SlipOutcome {
   amountMinor: bigint | null;
   reference: string | null;
   reasons: string[];
-}
-
-/** The web app's sample slips, decided the same way as in the mock. */
-function demoSlipOutcome(matches: boolean, instruction: PaymentInstruction): SlipOutcome {
-  if (matches) {
-    return { result: "match", amountMinor: BigInt(instruction.amount.minorUnits), reference: instruction.reference, reasons: [] };
-  }
-  return {
-    result: "mismatch",
-    amountMinor: BigInt(Math.max(0, instruction.amount.minorUnits - 100_000)),
-    reference: "UNRECOGNIZED",
-    reasons: ["Transfer amount differs from the amount due.", "Payment reference does not match the instruction."],
-  };
 }
 
 async function readUploadedSlip(services: Services, file: UploadedFile, instruction: PaymentInstruction): Promise<SlipOutcome> {
@@ -634,13 +622,8 @@ async function uploadSlip(services: Services, invoice: InvoiceState, source: Sli
   requireThat(payment && instruction, () => wrongStatus("Payment instructions must be issued before uploading a slip."));
   requireThat(!payment.arrivedOn, () => wrongStatus(refused));
   requireThat(payment.slip.result !== "pending", () => wrongStatus("A slip is already being checked."));
-  requireThat(source.kind === "demo" || upload, () => invalidInput("Attach the transfer slip as the file field."));
-
-  const file = source.kind === "upload" && upload ? upload : demoSlip(source.kind === "demo" && source.matches, {
-    amount: formatMinor(instruction.amount.minorUnits, instruction.amount.currency),
-    account: instruction.account,
-    reference: instruction.reference,
-  });
+  requireThat(source.kind === "upload" && upload, () => invalidInput("Attach the transfer slip as the file field."));
+  const file = upload!;
   const documentId = await services.prisma.$transaction(async (tx) => {
     requireThat(await transition(tx, invoice.id, invoice.status, "SLIP_UPLOADED"), () => wrongStatus(refused));
     const document = await tx.document.create({
@@ -657,9 +640,7 @@ async function uploadSlip(services: Services, invoice: InvoiceState, source: Sli
     return document.id;
   });
 
-  const outcome = source.kind === "demo"
-    ? Promise.resolve(demoSlipOutcome(source.matches, instruction))
-    : readUploadedSlip(services, file, instruction);
+  const outcome = readUploadedSlip(services, file, instruction);
   services.jobs.run(`slip ${invoice.reference}`, () => checkSlip(services, invoice.id, payment.id, documentId, outcome));
 }
 
@@ -692,7 +673,7 @@ async function reportNotReceived(services: Services, invoice: InvoiceState, refu
   await commit(services, invoice, "DISPUTED", refused);
 }
 
-async function sendBalance(services: Services, role: LenderRole, invoice: InvoiceState, refused: string) {
+async function sendBalance(services: Services, role: LenderRole, organizationId: string, invoice: InvoiceState, refused: string) {
   const { chain } = services;
   const key = invoice.invoiceKey;
   requireThat(key, () => wrongStatus(refused));
@@ -709,7 +690,7 @@ async function sendBalance(services: Services, role: LenderRole, invoice: Invoic
   await commit(services, invoice, "BALANCE_SENT", refused, async (tx) => {
     await tx.payment.create({
       data: {
-        invoiceId: invoice.id, kind: "BALANCE", fromId: demoOrganizations[role].id, toId: invoice.supplierId,
+        invoiceId: invoice.id, kind: "BALANCE", fromId: organizationId, toId: invoice.supplierId,
         amountMinor: balance, currency: invoice.currency, sentAt: services.now(),
       },
     });
@@ -728,18 +709,20 @@ const invoiceLocks = new KeyedLock();
  */
 export function performAction(
   services: Services, role: Role, reference: string, action: InvoiceAction, file: UploadedFile | null = null,
+  organizationId?: string,
 ): Promise<void> {
-  return invoiceLocks.run(reference, () => runAction(services, role, reference, action, file));
+  return invoiceLocks.run(reference, () => runAction(services, role, reference, action, file, organizationId));
 }
 
 async function runAction(
   services: Services, role: Role, reference: string, action: InvoiceAction, file: UploadedFile | null,
+  organizationId?: string,
 ): Promise<void> {
   const invoice = await loadInvoice(services.prisma, reference);
-  if (!invoice || !canView(role, invoice)) throw notFound();
+  if (!invoice || !canView(role, invoice, organizationId)) throw notFound();
   const rule = actionRules[action.type];
   const refused = refusals[action.type];
-  requireThat(isActor(rule.actor, role, invoice), () => forbidden(refused));
+  requireThat(isActor(rule.actor, role, invoice, organizationId), () => forbidden(refused));
   requireThat(rule.from.includes(invoice.status), () => wrongStatus(refused));
   const lender = isLenderRole(role) ? role : null;
 
@@ -754,13 +737,13 @@ async function runAction(
       return commit(services, invoice, "LISTED", refused, (tx) =>
         tx.listing.upsert({ where: { invoiceId: invoice.id }, create: { invoiceId: invoice.id }, update: {} }));
     case "quote":
-      return quote(services, lender as LenderRole, invoice, action.terms, refused);
+      return quote(services, lender as LenderRole, organizationId ?? demoOrganizations[lender as LenderRole].id, invoice, action.terms, refused);
     case "select-offer":
       return selectOffer(services, invoice, action.lender, refused);
     case "sign-pledge":
       return signPledge(services, lender as LenderRole, invoice, refused);
     case "send-advance":
-      return sendAdvance(services, lender as LenderRole, invoice, refused);
+      return sendAdvance(services, lender as LenderRole, organizationId ?? demoOrganizations[lender as LenderRole].id, invoice, refused);
     case "instruct-payment":
       return instructPayment(services, invoice, refused);
     case "upload-slip":
@@ -770,7 +753,7 @@ async function runAction(
     case "report-not-received":
       return reportNotReceived(services, invoice, refused);
     case "send-balance":
-      return sendBalance(services, lender as LenderRole, invoice, refused);
+      return sendBalance(services, lender as LenderRole, organizationId ?? demoOrganizations[lender as LenderRole].id, invoice, refused);
   }
 }
 
@@ -792,7 +775,7 @@ async function readInvoice(services: Services, file: UploadedFile): Promise<Draf
   } catch (error) {
     if (error instanceof ExtractionError && error.kind === "unreadable") throw invalidInput(error.message);
     if (error instanceof ExtractionError) {
-      throw extractionFailed("The extraction service is unavailable. Try again, or use the sample invoice.");
+      throw extractionFailed("The extraction service is unavailable. Try again later.");
     }
     throw error;
   }
@@ -819,20 +802,25 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Stores the invoice file, reads it with the extraction service and saves the result for the supplier's review.
- * Without a file it stores a generated, fictional sample invoice ("Use sample invoice"). Returns the reference.
+ * Stores an uploaded invoice for the authenticated supplier and selected buyer organization.
  */
-export async function uploadInvoice(services: Services, role: Role, file: UploadedFile | null): Promise<string> {
+export async function uploadInvoice(
+  services: Services, role: Role, file: UploadedFile | null, supplierId: string, buyerId: string,
+): Promise<string> {
   requireThat(role === "supplier", () => forbidden("Only a supplier can upload an invoice."));
   const { prisma } = services;
-  const supplierId = demoOrganizations.supplier.id;
-  const buyerId = demoOrganizations.buyer.id;
-  const uploaded = file ? await readInvoice(services, file) : null;
+  requireThat(file, () => invalidInput("Upload an invoice document."));
+  const supplier = await prisma.organization.findFirst({ where: { id: supplierId, role: "SUPPLIER" } });
+  const buyer = await prisma.organization.findFirst({
+    where: { id: buyerId, role: "BUYER", users: { some: { role: "BUYER", status: "ACTIVE" } } },
+  });
+  requireThat(supplier && buyer, () => invalidInput("Choose an active buyer organization."));
+  const uploaded = await readInvoice(services, file);
   const orders = await prisma.purchaseOrder.findMany({ where: { buyerId }, select: { id: true, reference: true } });
 
   for (let attempt = 1; ; attempt += 1) {
     const reference = await nextReference(services);
-    const draft = uploaded ?? sampleInvoice(`GP-${reference.slice(-4)}`, isoDay(services.now()));
+    const draft = uploaded;
     const read = draft.extraction.fields;
     const total = safeInteger(read.total_minor?.value);
     const term = safeInteger(read.terms_days?.value);

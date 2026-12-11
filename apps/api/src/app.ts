@@ -1,11 +1,14 @@
-// HTTP routes behind every InvoiceVeilApi method (docs/interfaces.md § 6, packages/shared/src/http.ts).
-// Every route takes `?role=supplier|buyer|lender-a|lender-b` until there is real sign-in.
+// HTTP routes behind InvoiceVeilApi; workspace role parameters are checked against the authenticated account.
 import express from "express";
 import type { Request } from "express";
-import { documentKinds, formatMinor, routes } from "@invoice-veil/shared";
+import { documentKinds, routes } from "@invoice-veil/shared";
 import { viewContext } from "./checks.js";
 import type { Role } from "./contract.js";
 import { isDemoRole } from "./demo-organizations.js";
+import {
+  accountForRequest, adminAccounts, bootstrapAdmin, clearAuthCookie, createManager, login, logout,
+  publicAccount, registerAccount, requireAccount, setAccountStatus,
+} from "./auth.js";
 import { errorHandler, forbidden, invalidInput, notFound, requireThat } from "./errors.js";
 import { extractionRouter } from "./extraction.js";
 import { listInvoices, loadInvoice } from "./invoice-store.js";
@@ -14,9 +17,16 @@ import { formFile, isMultipart, readMultipart } from "./uploads.js";
 import { canView, documentIdFor, ledgerSnapshot, project, summarize } from "./views.js";
 import { parseAction, performAction, uploadInvoice } from "./workflow.js";
 
-function roleOf(req: Request): Role {
+async function roleOf(prisma: Services["prisma"], req: Request): Promise<Role> {
+  const account = await requireAccount(prisma, req);
+  if (account.status === "PENDING") throw forbidden("Your supplier account is waiting for manager approval.");
   const { role } = req.query;
   if (!isDemoRole(role)) throw invalidInput("Query parameter role must be supplier, buyer, lender-a or lender-b.");
+  const expected = account.role === "SUPPLIER" ? "supplier" : account.role === "BUYER" ? "buyer" :
+    account.role === "LENDER" ? role : null;
+  if (account.role === "MANAGER" || account.role === "ADMIN" || role !== expected) {
+    throw forbidden("Your account cannot access this workspace.");
+  }
   return role;
 }
 
@@ -40,47 +50,113 @@ export function createApp(services: Services, options: AppOptions = {}): express
     try {
       await prisma.$queryRaw`SELECT 1`;
       res.json({
-        status: "ok", database: "connected", chainMode: services.chain.mode, example: formatMinor(12_000_000, "LKR"),
+        status: "ok", database: "connected", chainMode: services.chain.mode,
       });
     } catch {
       res.status(503).json({ status: "error", database: "unreachable", chainMode: services.chain.mode });
     }
   });
 
+  app.post("/auth/register", async (req, res) => {
+    const account = await registerAccount(prisma, req.body, res);
+    res.status(account.status === "PENDING" ? 202 : 201).json({ account, pendingApproval: account.status === "PENDING" });
+  });
+  const loginFailures = new Map<string, { count: number; resetAt: number }>();
+  app.post("/auth/login", async (req, res) => {
+    const now = Date.now();
+    const key = req.ip ?? "unknown-client";
+    const previous = loginFailures.get(key);
+    if (previous && previous.resetAt > now && previous.count >= 10) {
+      res.status(429).json({ error: "Too many sign-in attempts. Try again in 15 minutes.", code: "forbidden" });
+      return;
+    }
+    try {
+      const account = await login(prisma, req.body, res);
+      loginFailures.delete(key);
+      res.json({ account });
+    } catch (error) {
+      const current = previous && previous.resetAt > now ? previous : { count: 0, resetAt: now + 15 * 60_000 };
+      loginFailures.set(key, { count: current.count + 1, resetAt: current.resetAt });
+      for (const [client, limit] of loginFailures) if (limit.resetAt <= now) loginFailures.delete(client);
+      throw error;
+    }
+  });
+  app.post("/auth/logout", async (req, res) => { await logout(prisma, req, res); res.status(204).end(); });
+  app.post("/auth/bootstrap-admin", async (req, res) => {
+    res.status(201).json({ account: await bootstrapAdmin(prisma, req, res, req.body) });
+  });
+  app.get("/auth/me", async (req, res) => {
+    const account = await accountForRequest(prisma, req);
+    if (!account) { clearAuthCookie(res); res.status(401).json({ error: "Sign in to continue.", code: "forbidden" }); return; }
+    res.json({ account: publicAccount(account) });
+  });
+  app.get("/organizations/buyers", async (req, res) => {
+    const account = await requireAccount(prisma, req);
+    requireThat(account.role === "SUPPLIER" && account.status === "ACTIVE", () => forbidden("An approved supplier account is required."));
+    const buyers = await prisma.organization.findMany({
+      where: { role: "BUYER", users: { some: { role: "BUYER", status: "ACTIVE" } } },
+      select: { id: true, name: true }, orderBy: { name: "asc" },
+    });
+    res.json({ buyers });
+  });
+  app.get("/management/accounts", async (req, res) => {
+    const actor = await requireAccount(prisma, req);
+    res.json({ accounts: (await adminAccounts(prisma, actor)).map(publicAccount) });
+  });
+  app.post("/management/managers", async (req, res) => {
+    const actor = await requireAccount(prisma, req);
+    res.status(201).json({ account: await createManager(prisma, actor, req.body) });
+  });
+  app.patch("/management/accounts/:id", async (req, res) => {
+    const actor = await requireAccount(prisma, req);
+    if (!req.body || typeof req.body !== "object" || !["ACTIVE", "SUSPENDED"].includes(req.body.status)) {
+      throw invalidInput("Status must be ACTIVE or SUSPENDED.");
+    }
+    res.json({ account: await setAccountStatus(prisma, actor, param(req, "id"), req.body.status) });
+  });
+
   // The most recently updated invoice this role can see that is registered on Cardano. 404 when there is none.
   app.get(routes.ledgerSnapshot, async (req, res) => {
-    const role = roleOf(req);
-    const registered = await listInvoices(prisma, role, { invoiceKey: { not: null } });
+    const role = await roleOf(prisma, req);
+    const account = await requireAccount(prisma, req);
+    const registered = await listInvoices(prisma, role, { invoiceKey: { not: null } }, account.organizationId ?? undefined);
     const latest = registered.sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())[0];
     if (!latest) throw notFound("No registered invoice to show yet.");
-    res.json(ledgerSnapshot(role, latest, await viewContext(services, role, [latest])));
+    res.json(ledgerSnapshot(role, latest, await viewContext(services, role, [latest]), account.organizationId ?? undefined));
   });
 
   app.get(routes.invoices, async (req, res) => {
-    const role = roleOf(req);
-    const invoices = await listInvoices(prisma, role);
+    const role = await roleOf(prisma, req);
+    const account = await requireAccount(prisma, req);
+    const invoices = await listInvoices(prisma, role, {}, account.organizationId ?? undefined);
     const context = await viewContext(services, role, invoices);
-    res.json(invoices.map((invoice) => summarize(role, invoice, context)));
+    res.json(invoices.map((invoice) => summarize(role, invoice, context, account.organizationId ?? undefined)));
   });
 
-  // Multipart with an optional `file`. Without a file the API stores a fictional sample invoice.
+  // Supplier upload requires the original file and a selected active buyer organization.
   app.post(routes.invoices, async (req, res) => {
-    const role = roleOf(req);
+    const role = await roleOf(prisma, req);
     requireThat(role === "supplier", () => forbidden("Only a supplier can upload an invoice."));
-    const file = isMultipart(req) ? await formFile(await readMultipart(req)) : null;
-    res.status(201).json({ id: await uploadInvoice(services, role, file) });
+    const account = await requireAccount(prisma, req);
+    const form = isMultipart(req) ? await readMultipart(req) : null;
+    const file = form ? await formFile(form) : null;
+    const buyerId = form?.get("buyerId");
+    requireThat(typeof buyerId === "string" && buyerId.length > 0, () => invalidInput("Choose the buyer organization."));
+    res.status(201).json({ id: await uploadInvoice(services, role, file, account.organizationId ?? "", buyerId) });
   });
 
   app.get("/invoices/:id", async (req, res) => {
-    const role = roleOf(req);
+    const role = await roleOf(prisma, req);
+    const account = await requireAccount(prisma, req);
     const invoice = await loadInvoice(prisma, param(req, "id"));
-    if (!invoice || !canView(role, invoice)) throw notFound();
-    res.json(project(role, invoice, await viewContext(services, role, [invoice], { openings: true })));
+    if (!invoice || !canView(role, invoice, account.organizationId ?? undefined)) throw notFound();
+    res.json(project(role, invoice, await viewContext(services, role, [invoice], { openings: true }), account.organizationId ?? undefined));
   });
 
   // JSON InvoiceAction, or (slip upload) multipart with a JSON string field `action` and a `file` field.
   app.post("/invoices/:id/actions", async (req, res) => {
-    const role = roleOf(req);
+    const role = await roleOf(prisma, req);
+    const account = await requireAccount(prisma, req);
     let body: unknown = req.body;
     let file = null;
     if (isMultipart(req)) {
@@ -94,19 +170,20 @@ export function createApp(services: Services, options: AppOptions = {}): express
       }
       file = await formFile(form);
     }
-    await performAction(services, role, param(req, "id"), parseAction(body), file);
+    await performAction(services, role, param(req, "id"), parseAction(body), file, account.organizationId ?? undefined);
     res.status(204).end();
   });
 
   // The original file, with the same visibility as the data: never to a lender that was not selected.
   app.get("/invoices/:id/documents/:kind", async (req, res) => {
-    const role = roleOf(req);
+    const role = await roleOf(prisma, req);
+    const account = await requireAccount(prisma, req);
     const kind = param(req, "kind");
     requireThat(documentKinds.some((known) => known === kind),
       () => invalidInput("Document kind must be invoice, purchase-order, delivery-receipt or slip."));
     const invoice = await loadInvoice(prisma, param(req, "id"));
-    if (!invoice || !canView(role, invoice)) throw notFound();
-    const documentId = documentIdFor(role, invoice, kind);
+    if (!invoice || !canView(role, invoice, account.organizationId ?? undefined)) throw notFound();
+    const documentId = documentIdFor(role, invoice, kind, account.organizationId ?? undefined);
     const document = documentId ? await prisma.document.findUnique({ where: { id: documentId } }) : null;
     if (!document) throw notFound("This document is unavailable.");
     res.set({
@@ -119,7 +196,7 @@ export function createApp(services: Services, options: AppOptions = {}): express
     res.end(Buffer.from(document.content));
   });
 
-  if (options.extractionUrl) app.use(extractionRouter(options.extractionUrl));
+  if (options.extractionUrl) app.use(extractionRouter(options.extractionUrl, prisma));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "There is no such route.", code: "not-found" });

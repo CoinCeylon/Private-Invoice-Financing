@@ -50,7 +50,7 @@ export function LenderWorkflow({ invoice, actions }: { invoice: LenderInvoice; a
         {financing.lenderPenalty && <Notice tone="warning" title="Your share of the late-payment penalty">
           <span className="mono">{formatMoney(financing.lenderPenalty)}</span> of <span className="mono">{invoice.late && formatMoney(invoice.late.penalty)}</span>.
         </Notice>}
-        <DocumentTabs documents={financing.documents} />
+        <DocumentTabs documents={financing.documents} supplier={invoice.supplier ?? 'Supplier'} buyer={invoice.buyer} />
         {invoice.status === 'Offer selected' && (
           <ConfirmDialog
             trigger={<Button variant="primary" disabled={actions.busy || !financing.commitmentVerified}>Sign pledge</Button>}

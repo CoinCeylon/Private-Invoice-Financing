@@ -38,6 +38,14 @@ function bodyParserError(error: unknown): HttpError | null {
   return null;
 }
 
+function databaseSetupMessage(error: unknown): string | null {
+  if (!error || typeof error !== "object" || !("code" in error)) return null;
+  if (error.code === "P1000") return "The account database rejected the configured credentials. Ask the workspace administrator to check the database password.";
+  if (error.code === "P1001" || error.code === "P1017") return "The account database is unavailable. Ask the workspace administrator to check the database service.";
+  if (error.code === "P2021") return "The account database tables are missing. Ask the workspace administrator to run database migrations.";
+  return null;
+}
+
 export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) {
     next(error);
@@ -47,6 +55,12 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
   if (known) {
     const body: ApiErrorBody = { error: known.message, code: known.code };
     res.status(known.status).json(body);
+    return;
+  }
+  const databaseMessage = databaseSetupMessage(error);
+  if (databaseMessage) {
+    console.error(error);
+    res.status(503).json({ error: databaseMessage });
     return;
   }
   console.error(error);

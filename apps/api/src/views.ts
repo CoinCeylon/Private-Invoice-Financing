@@ -53,19 +53,19 @@ export function isListed(status: StatusCode): boolean {
   return listingStatusCodes.includes(status);
 }
 
-export function isSelectedLender(role: Role, invoice: InvoiceState): boolean {
-  return isLenderRole(role) && invoice.selectedLender === role;
+export function isSelectedLender(role: Role, invoice: InvoiceState, organizationId?: string): boolean {
+  return isLenderRole(role) && invoice.selectedLender === (organizationId ?? role);
 }
 
-export function canView(role: Role, invoice: InvoiceState): boolean {
-  if (role === "supplier") return true;
-  if (role === "buyer") return invoice.status !== "DRAFT";
-  return isListed(invoice.status) || invoice.offers.some(({ lender }) => lender === role);
+export function canView(role: Role, invoice: InvoiceState, organizationId?: string): boolean {
+  if (role === "supplier") return !organizationId || invoice.supplierId === organizationId;
+  if (role === "buyer") return invoice.status !== "DRAFT" && (!organizationId || invoice.buyerId === organizationId);
+  return isListed(invoice.status) || invoice.offers.some(({ lender }) => lender === (organizationId ?? role));
 }
 
 /** Amount, supplier, due date, documents. Everyone but the lenders that were not selected. */
-export function canReadAmount(role: Role, invoice: InvoiceState): boolean {
-  return !isLenderRole(role) || invoice.selectedLender === role;
+export function canReadAmount(role: Role, invoice: InvoiceState, organizationId?: string): boolean {
+  return !isLenderRole(role) || invoice.selectedLender === (organizationId ?? role);
 }
 
 /** The buyer never learns that offers exist. */
@@ -97,11 +97,13 @@ function trackRecordFor(invoice: InvoiceState, context: ViewContext): BuyerTrack
   return context.trackRecords.get(invoice.buyerId) ?? emptyTrackRecord;
 }
 
-export function summarize(role: Role, invoice: InvoiceState, context: ViewContext): InvoiceSummary {
-  const visible = canReadAmount(role, invoice);
+export function summarize(role: Role, invoice: InvoiceState, context: ViewContext, organizationId?: string): InvoiceSummary {
+  const visible = canReadAmount(role, invoice, organizationId);
   return {
     id: invoice.reference,
-    ...(isLenderRole(role) ? { trackRecord: trackRecordFor(invoice, context), lenderAssigned: invoice.selectedLender === role } : {}),
+    ...(isLenderRole(role) ? {
+      trackRecord: trackRecordFor(invoice, context), lenderAssigned: invoice.selectedLender === (organizationId ?? role),
+    } : {}),
     buyer: invoice.buyerName,
     supplier: visible ? invoice.supplierName : null,
     amount: visible ? { visibility: "visible", money: money(invoice.amountMinor, invoice.currency) } : { visibility: "hidden" },
@@ -228,13 +230,13 @@ function paymentReceipt(invoice: InvoiceState): PaymentReceipt | null {
   return payment?.arrivedOn ? { amount: money(payment.amountMinor, payment.currency), arrivalDate: payment.arrivedOn } : null;
 }
 
-function offer({ lender, advanceBps, feeBps, recourseBps }: InvoiceState["offers"][number]): Offer {
-  return { lender, advanceBps, feeBps, recourseBps };
+function offer({ lender, lenderName, advanceBps, feeBps, recourseBps }: InvoiceState["offers"][number]): Offer {
+  return { lender, lenderName, advanceBps, feeBps, recourseBps };
 }
 
-export function project(role: Role, invoice: InvoiceState, context: ViewContext): InvoiceDetail {
-  const summary = summarize(role, invoice, context);
-  const hasAccess = canReadAmount(role, invoice);
+export function project(role: Role, invoice: InvoiceState, context: ViewContext, organizationId?: string): InvoiceDetail {
+  const summary = summarize(role, invoice, context, organizationId);
+  const hasAccess = canReadAmount(role, invoice, organizationId);
   const base = {
     ...summary,
     dueDate: hasAccess ? invoice.dueDate : null,
@@ -253,6 +255,7 @@ export function project(role: Role, invoice: InvoiceState, context: ViewContext)
       proofMinimum: thresholdMoney(invoice.currency),
       offers: invoice.offers.map(offer),
       selectedLender: invoice.selectedLender,
+      selectedLenderName: invoice.selectedLenderName,
       settlement: settlement(invoice),
       supplierPenalty: null,
     };
@@ -270,14 +273,14 @@ export function project(role: Role, invoice: InvoiceState, context: ViewContext)
     };
     return detail;
   }
-  const own = invoice.offers.find(({ lender }) => lender === role);
+  const own = invoice.offers.find(({ lender }) => lender === (organizationId ?? role));
   const detail: LenderInvoice = {
     ...base,
     viewer: role,
     trackRecord: trackRecordFor(invoice, context),
     ownOffer: own ? offer(own) : null,
     canQuote: isListed(invoice.status),
-    financing: isSelectedLender(role, invoice) ? {
+    financing: isSelectedLender(role, invoice, organizationId) ? {
       documents: documents(invoice),
       fields: fields(invoice),
       commitmentVerified: context.openedCommitments.has(invoice.id),
@@ -292,8 +295,8 @@ export function project(role: Role, invoice: InvoiceState, context: ViewContext)
   return detail;
 }
 
-export function ledgerSnapshot(role: Role, invoice: InvoiceState, context: ViewContext): LedgerSnapshot {
-  const summary = summarize(role, invoice, context);
+export function ledgerSnapshot(role: Role, invoice: InvoiceState, context: ViewContext, organizationId?: string): LedgerSnapshot {
+  const summary = summarize(role, invoice, context, organizationId);
   return {
     reference: invoice.reference,
     supplier: summary.supplier,
@@ -307,10 +310,10 @@ export function ledgerSnapshot(role: Role, invoice: InvoiceState, context: ViewC
 }
 
 /** Which stored file a role may download from GET /invoices/:id/documents/:kind. */
-export function documentIdFor(role: Role, invoice: InvoiceState, kind: string): string | null {
-  const selected = isSelectedLender(role, invoice);
+export function documentIdFor(role: Role, invoice: InvoiceState, kind: string, organizationId?: string): string | null {
+  const selected = isSelectedLender(role, invoice, organizationId);
   if (kind === "slip") return role === "buyer" || selected ? invoice.buyerPayment?.slip.documentId ?? null : null;
-  if (!canReadAmount(role, invoice)) return null;
+  if (!canReadAmount(role, invoice, organizationId)) return null;
   if (kind === "invoice") return invoice.invoiceDocument?.id ?? null;
   if (kind === "purchase-order") return invoice.purchaseOrder?.documentId ?? null;
   if (kind === "delivery-receipt") return invoice.purchaseOrder?.deliveryReceipt?.documentId ?? null;

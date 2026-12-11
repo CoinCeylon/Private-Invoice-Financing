@@ -10,8 +10,7 @@
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.test.json",
     "db:migrate": "prisma migrate dev",
-    "db:generate": "prisma generate",
-    "db:seed": "prisma db seed"
+    "db:generate": "prisma generate"
   },
   "dependencies": {
     "@invoice-veil/cardano-registry": "workspace:*",

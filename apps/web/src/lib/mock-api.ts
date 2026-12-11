@@ -12,7 +12,7 @@ import { buyerName, createDraft, recordStatus, sampleId, seedInvoices, supplierN
 import type { MockChainEntry, MockInvoice } from './mock-fixtures'
 import { validQuote } from './offers'
 import { isLender, participants } from './roles'
-import type { Role } from './roles'
+import type { LenderRole, Role } from './roles'
 
 const chainDelay = 3_000
 const proofLocalAt = 850
@@ -345,7 +345,7 @@ function runAction(
       requireCondition(role === 'supplier' && status === 'Offers received' &&
         invoice.selectedLender === null && invoice.offers.some(({ lender }) => lender === action.lender),
       'This offer is no longer available for selection.')
-      invoice.selectedLender = action.lender
+      invoice.selectedLender = action.lender as LenderRole
       recordStatus(invoice, 'Offer selected', now)
       return
     case 'sign-pledge': {

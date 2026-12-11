@@ -28,6 +28,8 @@ services:
       PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
       PGDATABASE: "${POSTGRES_DB:?Set POSTGRES_DB in .env}"
       DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      CLOUD_DATABASE_URL: "${CLOUD_DATABASE_URL:-}"
+      CLOUD_DATABASE_DIRECT_URL: "${CLOUD_DATABASE_DIRECT_URL:-}"
       EXTRACTION_URL: http://extraction:8000
       PROOF_SERVER_URL: http://proof-server:6300
       VITE_PROOF_SERVER_URL: http://localhost:6300

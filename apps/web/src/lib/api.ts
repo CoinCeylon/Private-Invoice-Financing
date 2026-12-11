@@ -42,6 +42,7 @@ export interface QuoteTerms {
 
 export interface Offer extends QuoteTerms {
   lender: LenderRole
+  lenderName?: string
 }
 
 export interface InvoiceFields {
@@ -144,6 +145,7 @@ export interface SupplierInvoice extends InvoiceDetailBase {
   proofMinimum: Money
   offers: Offer[]
   selectedLender: LenderRole | null
+  selectedLenderName?: string | null
   settlement: Settlement
   supplierPenalty: Money | null
 }
@@ -183,7 +185,7 @@ export type InvoiceAction =
   | { type: 'generate-proof' }
   | { type: 'list' }
   | { type: 'quote'; terms: QuoteTerms }
-  | { type: 'select-offer'; lender: LenderRole }
+  | { type: 'select-offer'; lender: string }
   | { type: 'sign-pledge' }
   | { type: 'send-advance' }
   | { type: 'instruct-payment' }
@@ -196,6 +198,6 @@ export interface InvoiceVeilApi {
   getLedgerSnapshot(role: Role, signal?: AbortSignal): Promise<LedgerSnapshot | null>
   listInvoices(role: Role, signal?: AbortSignal): Promise<InvoiceSummary[]>
   getInvoice(role: Role, id: string, signal?: AbortSignal): Promise<InvoiceDetail | null>
-  uploadInvoice(role: Role, file?: File): Promise<string>
+  uploadInvoice(role: Role, file?: File, buyerId?: string): Promise<string>
   act(role: Role, id: string, action: InvoiceAction): Promise<void>
 }

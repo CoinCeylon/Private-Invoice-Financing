@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./env.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createApp } from "./app.js";
 import { createChainServices, parseChainMode } from "./chain.js";

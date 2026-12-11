@@ -1,8 +1,20 @@
-import "dotenv/config";
+import "./src/env.js";
 import { defineConfig, env } from "prisma/config";
+
+function migrationDatabaseUrl(): string {
+  const direct = process.env.CLOUD_DATABASE_DIRECT_URL?.trim();
+  if (direct) return direct;
+  const connection = env("DATABASE_URL");
+  const url = new URL(connection);
+  if (url.hostname.endsWith(".neon.tech") && url.hostname.includes("-pooler.")) {
+    url.hostname = url.hostname.replace("-pooler.", ".");
+    return url.toString();
+  }
+  return connection;
+}
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
-  migrations: { path: "prisma/migrations", seed: "tsx prisma/seed.ts" },
-  datasource: { url: env("DATABASE_URL") },
+  migrations: { path: "prisma/migrations" },
+  datasource: { url: migrationDatabaseUrl() },
 });

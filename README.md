@@ -48,9 +48,9 @@ This is a real problem. In 2025, a big US company called **First Brands** went b
 | 3    | Supplier          | **Midnight** proves "this invoice is at least LKR 100,000". The real amount stays secret. |
 | 4    | Lenders           | See the proof and send offers. They do **not** see the invoice.                           |
 | 5    | Supplier          | Picks the best offer. **Only that lender** sees the full invoice.                         |
-| 6    | Supplier + Lender | **Cardano** records "this invoice now belongs to Lender A".                               |
-| 7    | Supplier          | If they try to give it to Lender B, **Cardano says NO**.                                  |
-| 8    | Buyer             | Pays **only Lender A**, the lender Cardano shows.                                         |
+| 6    | Supplier + Lender | **Cardano** records the selected lender for the invoice.                                 |
+| 7    | Supplier          | A second financing attempt is rejected by the invoice registry.                         |
+| 8    | Buyer             | Pays **only the recorded lender** shown by Cardano.                                      |
 
 ---
 
@@ -89,53 +89,19 @@ A second try fails, and the buyer looks at this board to know whom to pay.
 
 ---
 
-## An example with numbers
+## Accounts and responsibilities
 
-All companies and numbers are **fake**, for the demo only.
+| Role | Access |
+| --- | --- |
+| **Supplier** | Registers an organization account. A manager must approve it before invoices can be uploaded. |
+| **Buyer** | Registers an organization account and reviews invoices addressed to that organization. |
+| **Lender** | Registers an organization account to view listings and submit financing offers. |
+| **Manager** | Approves suppliers and can restrict supplier, buyer, or lender accounts. |
+| **Admin** | Software owner. Creates and manages manager accounts. |
 
-- **Supplier:** Gampaha Packaging
-- **Buyer:** Market Buyer
-- **Lenders:** Lender A and Lender B
-
-| Step                                    | Amount                          |
-| --------------------------------------- | ------------------------------- |
-| Invoice approved by the buyer           | LKR 120,000 (pay in 45 days)    |
-| Midnight proves                         | "at least LKR 100,000"          |
-| Lender A offers                         | 75% now, 2.5% fee               |
-| Lender B offers                         | 70% now, 3.0% fee               |
-| Supplier picks                          | **Lender A** (better deal)      |
-| Lender A pays the supplier now          | LKR 90,000                      |
-| Lender A's fee                          | LKR 3,000                       |
-| Buyer pays Lender A after 45 days       | LKR 120,000                     |
-| Lender A keeps                          | LKR 93,000 (90,000 + 3,000 fee) |
-| Lender A sends the rest to the supplier | LKR 27,000                      |
-| **The supplier gets in total**          | **LKR 117,000**                 |
-
-With Lender B, the supplier would get only LKR 84,000 now and pay a LKR 3,600 fee.
-
----
-
-## Who uses the app?
-
-| User         | What they do                                                                   |
-| ------------ | ------------------------------------------------------------------------------ |
-| **Supplier** | Uploads the invoice, makes the proof, compares offers and picks one lender.    |
-| **Buyer**    | Checks the invoice is real, approves it, and pays the recorded lender.         |
-| **Lender**   | Checks the proof, sends an offer, and (if picked) reads the invoice and signs. |
-| **Operator** | Sets up demo companies and helps when something breaks.                        |
-
----
-
-## What the demo shows
-
-1. AI reads a scanned invoice and finds a mistake: it says **150,000**, but the order says **120,000**. The buyer fixes it.
-2. The buyer approves the invoice, and it is saved on **Cardano**.
-3. **Midnight** proves "at least LKR 100,000" and hides the real amount.
-4. Lender A and Lender B send offers without seeing the invoice.
-5. The supplier picks Lender A. **Only Lender A** can open the documents.
-6. Lender A and the supplier sign. Cardano records Lender A.
-7. The buyer's payment screen shows **"Pay Lender A"**.
-8. The supplier tries to use Lender B's offer too, and **Cardano rejects it**. ✅
+Each account signs in with its email and password. Organizations and invoices are created from account input; the
+database is no longer populated with sample companies or invoices. The first admin is created with a one-time
+`ADMIN_BOOTSTRAP_TOKEN`; see [API setup](apps/api/README.md).
 
 ---
 
@@ -206,8 +172,7 @@ This section covers **P5 (frontend and research)** on branch `p5-frontend`.
 
 **Done**
 - All Must screens on `apps/web/src/lib/mock-api.ts`: upload and extraction review, buyer approval, proof panel, sealed quotes, offer comparison with net cash, document disclosure, pledge signing, payment instructions, slip upload, lender confirmation, balance, close.
-- Rejected second financing shown as a red "Cardano rejected" panel (`ChainRejection`); demo button in mock mode only.
-- Every screen uses the API by default (`http-api.ts`); set `VITE_INVOICE_API=mock` for the standalone mock demo.
+- Invoice workflows use the authenticated API (`http-api.ts`).
 - Wallet button connects a CIP-30 wallet through Mesh `BrowserWallet` (read only: address and tADA balance).
 - Proof progress and chain entries come only from `InvoiceVeilApi` data. Mock USD minimum is 100,000 minor units (`MIN1K_USD_V1`).
 - Component tests for supplier, lender and buyer workflows (`*.test.tsx` next to each feature, helper in `apps/web/src/test/dom.ts`). Web: 36 tests; lint and build pass.
@@ -224,7 +189,7 @@ This section covers **P5 (frontend and research)** on branch `p5-frontend`.
 - `apps/web/package.json` (Mesh dependency) is not committed although the lockfile expects it, so `pnpm install --frozen-lockfile` fails on a fresh clone until it is.
 - `docker-compose.yml` has an uncommitted change that maps Postgres to host port 5433; the Ports table below says 5432.
 - The API does not build until `pnpm --filter api db:generate` has run (`src/generated/` is not committed).
-- `vite.config.ts` uses `strictPort`, so a second `pnpm --filter web dev` fails with "Port 5173 is already in use". Stop the first one. `VITE_INVOICE_API` is read at start, so restart to switch between API and mock mode.
+- `vite.config.ts` uses `strictPort`, so a second `pnpm --filter web dev` fails with "Port 5173 is already in use". Stop the first one. The browser app is configured to use the authenticated API.
 
 **Rules that matter when editing**
 - Follow `CLAUDE.md`. Never change `docs/interfaces.md` or the types in `packages/shared/src` without the user's OK. The web app talks to the backend only through `InvoiceVeilApi` in `apps/web/src/lib/api.ts`.
@@ -236,7 +201,7 @@ This section covers **P5 (frontend and research)** on branch `p5-frontend`.
 
 ## How to run
 
-Everything runs inside the dev container. The web app also works on its own with mock data.
+Everything runs inside the dev container. The web app uses the authenticated API and needs the API and database running.
 
 ### What you need
 
@@ -251,31 +216,23 @@ Everything runs inside the dev container. The web app also works on its own with
    cp .env.example .env
    ```
 
-2. Open the folder in VS Code and run **Dev Containers: Rebuild Container** (Ctrl+Shift+P).
+2. Set `BANK_DETAILS_ENCRYPTION_KEY` to a persistent 32-byte hex key (`openssl rand -hex 32`) and set an `ADMIN_BOOTSTRAP_TOKEN` in `.env`. Keep the encryption key backed up; changing it makes stored lender payout details unreadable.
+
+3. Open the folder in VS Code and run **Dev Containers: Rebuild Container** (Ctrl+Shift+P).
    This starts PostgreSQL, the Midnight proof server and the extraction service,
    installs the packages and builds `packages/shared`. The first build takes a few minutes.
 
-3. In the container terminal, generate the Prisma client, create the tables and add the demo data.
-   All of it is safe to run again. (`src/generated/` is not committed, so without the first line the API
+4. In the container terminal, generate the Prisma client and create the tables. (`src/generated/` is not committed, so without the first line the API
    does not build.)
 
    ```bash
    pnpm --filter api db:generate
    pnpm --filter api exec prisma migrate deploy
-   pnpm --filter api db:seed
    ```
 
 ### Run it
 
-**Web app only, with mock data (the full demo)**
-
-```bash
-pnpm --filter web dev
-```
-
-Open http://localhost:5173 and use the role switcher to act as Supplier, Buyer, Lender A or Lender B.
-
-**Web app with the real API**
+**Run the application**
 
 Terminal 1:
 
@@ -285,28 +242,27 @@ pnpm --filter api dev
 
 Check http://localhost:4000/health. It should show `"database":"connected"` and `"chainMode":"fake"`.
 
+To use a managed PostgreSQL database, set `CLOUD_DATABASE_URL` in the root
+`.env` to the provider's connection string (including its required TLS options).
+For Neon, use the pooled URL for `CLOUD_DATABASE_URL`; Prisma migrations use
+the matching direct endpoint automatically. Set `CLOUD_DATABASE_DIRECT_URL`
+only if the provider gives a different direct URL.
+Recreate the dev container so Compose passes the new value, then run
+`pnpm --filter api exec prisma migrate deploy` before starting the API.
+`CLOUD_DATABASE_URL` takes precedence over the local database URL for the API
+and Prisma migrations. Keep the connection string out of Git and verify
+`http://localhost:4000/health` reports `"database":"connected"`.
+
 Terminal 2:
 
 ```bash
 pnpm --filter web dev
 ```
 
-Every screen now uses the API: PostgreSQL, the extraction service, and the chains. `CHAIN_MODE=fake` (the default)
-runs the whole flow on in-memory stand-ins; the API rebuilds them from the database when it restarts. Set
-`CHAIN_MODE=real` and the testnet credentials in `.env` to use the Cardano Preprod registry and Midnight prover.
-After `db:seed`, restart the API.
+Every screen uses the authenticated API. `CHAIN_MODE=fake` is still the local default for the chain adapters; real
+chain signing requires separate wallet onboarding. Set `ADMIN_BOOTSTRAP_TOKEN` in the API environment to create
+the first owner account, then remove it after setup.
 See `apps/api/README.md` for the routes and how the API behaves.
-
-**Read an invoice with the AI**
-
-With the API running:
-
-```bash
-curl -F file=@services/extraction/samples/invoice_0042.pdf "localhost:4000/extract/invoice?role=supplier"
-```
-
-It returns the fields it found, each with a confidence level. The sample invoice says LKR 150,000 on purpose:
-the purchase order says LKR 120,000, and the buyer catches the mistake.
 
 **The built app (Docker images)**
 
@@ -317,8 +273,8 @@ docker compose --profile app up --build
 ```
 
 Open http://localhost:8080. This builds `apps/api/Dockerfile` and `apps/web/Dockerfile` and runs them next to
-PostgreSQL and the extraction service. The API applies the database migrations when it starts; seed the demo data
-from the dev container as above. Stop it with `docker compose --profile app stop api web`.
+PostgreSQL and the extraction service. The API applies database migrations when it starts. Stop it with
+`docker compose --profile app stop api web`.
 
 ### Tests
 
@@ -357,8 +313,7 @@ If a page does not open, check the **Ports** tab in VS Code.
 
 ## Important notes
 
-- **Everything is fake.** All companies, invoices and money are for the demo only.
-- **No real money.** Payments are simulated. The blockchains are **test networks**.
+- **No real money.** Payments are off-platform transfers; configured blockchains are **test networks**.
 - **Limit:** we protect only lenders that use our app. A lender outside the app is not recorded, so the buyer will not pay it.
 
 ---

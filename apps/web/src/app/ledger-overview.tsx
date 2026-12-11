@@ -149,7 +149,6 @@ export function LedgerOverview() {
           <h1>Ledger overview</h1>
           <p>Review the invoice and the proof that backs it.</p>
         </div>
-        <span className="demo-label"><span aria-hidden="true" /> Demo workspace</span>
       </div>
 
       {snapshot.isPending ? (

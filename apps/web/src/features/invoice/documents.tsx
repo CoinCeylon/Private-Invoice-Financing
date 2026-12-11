@@ -32,7 +32,7 @@ function FilePreview({ file }: { file: File }) {
   )
 }
 
-export function Document({ document, title }: { document: DocumentPreview; title: string }) {
+export function Document({ document, title, supplier, buyer }: { document: DocumentPreview; title: string; supplier: string; buyer: string }) {
   return (
     <figure className="document-preview">
       <figcaption><FileText aria-hidden="true" /><span>{document.name}</span></figcaption>
@@ -41,8 +41,8 @@ export function Document({ document, title }: { document: DocumentPreview; title
           <p className="document-paper-title">{title}</p>
           <span className="mono document-number">{document.fields.invoiceNumber}</span>
           <dl>
-            <div><dt>Supplier</dt><dd>Gampaha Packaging</dd></div>
-            <div><dt>Buyer</dt><dd>Market Buyer</dd></div>
+            <div><dt>Supplier</dt><dd>{supplier}</dd></div>
+            <div><dt>Buyer</dt><dd>{buyer}</dd></div>
             <div><dt>Payment term</dt><dd>{document.fields.termDays} days</dd></div>
             <div><dt>Total</dt><dd className="mono">{formatMoney(document.fields.amount)}</dd></div>
           </dl>
@@ -52,7 +52,7 @@ export function Document({ document, title }: { document: DocumentPreview; title
   )
 }
 
-export function DocumentTabs({ documents }: { documents: InvoiceDocuments }) {
+export function DocumentTabs({ documents, supplier, buyer }: { documents: InvoiceDocuments; supplier: string; buyer: string }) {
   const tabs = [
     { value: 'invoice', label: 'Invoice', document: documents.invoice },
     { value: 'order', label: 'Purchase order', document: documents.purchaseOrder },
@@ -65,7 +65,7 @@ export function DocumentTabs({ documents }: { documents: InvoiceDocuments }) {
         {tabs.map(({ value, label }) => <Tabs.Trigger key={value} value={value}>{label}</Tabs.Trigger>)}
       </Tabs.List>
       {tabs.map(({ value, label, document }) => (
-        <Tabs.Content key={value} value={value}><Document title={label} document={document} /></Tabs.Content>
+        <Tabs.Content key={value} value={value}><Document title={label} document={document} supplier={supplier} buyer={buyer} /></Tabs.Content>
       ))}
     </Tabs.Root>
   )

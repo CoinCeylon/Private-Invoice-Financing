@@ -40,9 +40,9 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 
 | Area | Owner | State |
 |---|---|---|
-| Dev environment | – | Done. Compose runs Postgres 16, Midnight proof server (6300) and the extraction service. Dev container pins all tools and keeps `node_modules` / `.venv` in Docker volumes. `apps/api/Dockerfile` and `apps/web/Dockerfile` (Caddy) build; `docker compose --profile app up --build` runs the built app on http://localhost:8080. Versions table in the README. |
-| Frontend `apps/web` | P5 | Far along on mocks. Role switcher, ledger overview, invoice list, upload + extraction review, buyer approval, proof panel, quote panel, offer comparison, settlement tracker, slip upload, track record. Runs on `mock-api.ts` by default; with `VITE_INVOICE_API=http` every screen runs on the API (`http-api.ts` implements the full `InvoiceVeilApi`; whole demo clicked through on 1 Dec). `Currency` and `Money` come from `@invoice-veil/shared`. Wallet button connects a real CIP-30 wallet through Mesh `BrowserWallet` (address and tADA balance, read only). **10 Dec:** sealed-offer, disclosure and rejected-second-financing screens finished on the mock (see log). |
-| Backend `apps/api` | P2 | **Stage 1 done (1 Dec).** Every `InvoiceVeilApi` route (`docs/interfaces.md` § 6) and the document route; every `InvoiceAction` checked against `actionRules` with the mock's messages; upload stores the file and calls `/extract/invoice` (no file: generated fictional sample); approval runs `/check/invoice` (stored, advisory) and registers on Cardano; proof and slip reading run in the background; sealed offers; disclosure to the selected lender only; opening check; payee read from Cardano; settlement and buyer track record from payment history. `CHAIN_MODE=fake` uses the shared fakes and rebuilds them from the database at start. Chain event indexer (upsert on `tx_id, kind`). Migration `serve_workflow` adds `invoice_status_changes`, invoice number and term, PO and receipt line items, payment arrival day. Seed: PO-7781 and GRN-3309 (LKR 120,000), INV-2026-0042 (LKR 150,000) awaiting review, six paid invoices. 54 tests (workflow, visibility, indexer, restart) on throwaway databases. How to use: `apps/api/README.md`. |
+| Dev environment | – | Done. Compose runs Postgres 16, Midnight proof server (6300) and the extraction service. Dev container pins all tools and keeps `node_modules` / `.venv` in Docker volumes. An optional `CLOUD_DATABASE_URL` overrides the local API/Prisma connection. `apps/api/Dockerfile` and `apps/web/Dockerfile` (Caddy) build; `docker compose --profile app up --build` runs the built app on http://localhost:8080. Versions table in the README. |
+| Frontend `apps/web` | P5 | Connected to the authenticated API. Login/register replaces role switching; organization account data is shown per session. Includes Admin/Manager account consoles, supplier approval, and real buyer selection on uploads. Login story and animation remain visible across narrow and short viewports with page scrolling. No live sample invoice or slip controls. |
+| Backend `apps/api` | P2 | Session auth and role authorization added. No runtime seed; account-created organizations, supplier approval gate, Manager restrictions, Admin manager creation, organization-scoped finance routes, and encrypted lender payout details. Finance endpoints require an authenticated role-matching session. Database connection and migration errors now return actionable 503 messages. See `apps/api/README.md`. |
 | Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario and drive the API in fake mode. Used by the web app (`routes`, money types). No test runner in the package itself; the API tests cover the fakes. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
 | Cardano `contracts/cardano` | P3 | Not started (folder does not exist yet). No preprod wallets or spike recorded. |
@@ -52,6 +52,8 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 | Research | P5 | Interview task closed on 11 Dec by the user with one **simulated** supplier interview (`research/interviews/demo-supplier-interview.md`); **no real interviews held**, so no user-research claims in the pitch. Guide and template ready for real ones. Fresh-clone test closed (`research/fresh-clone-notes.md`; Docker timing waived). |
 
 ## Next up
+
+- Local account setup: create the first admin account through the login page using the configured bootstrap token. The user confirmed the Neon URL belongs to `my-neon-project` / `production`; all five migrations are applied and API health reports the database connected.
 
 - Everyone: read your section of `docs/interfaces.md`, raise problems with P1 by 29 Nov.
 - P3: tool spike (faucet wallets, first transaction). P4 spike and minimum-value circuit done 10 Dec; Phases 1 to 4 done 10 Dec (contract on Preview, proof library, acceptance run); hand-off notes in `packages/proof-verifier/README.md`, merge to `main` pending.
@@ -75,6 +77,12 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 - `Invoice-List-Slice-Nadil` (local and remote): older slice of the invoice list work; check whether it is already in `main` before deleting.
 
 ## Log
+
+- **11 Dec**: Reworked the non-scrolling auth layout to match the supplied split-card reference: compact login/signup form on the left, a custom Invoice Veil landscape illustration on the right, and reduced vertical spacing so the bottom controls remain visible. Signup remains in short steps. Port 5173 serves the new design and SVG; frontend TypeScript check passed.
+
+- **11 Dec**: Modernized login, signup, and first-admin forms with a responsive branded layout, clear account creation action, and a supplier/buyer/lender visual. Restarted Vite after finding its default module URL still served the old transform; port 5173 now serves the new markup and styles. Login and signup now use a fixed viewport layout with no page scrolling; signup is split into short steps so fields remain accessible. API env loading now fills blank API-local values from the repository root `.env`, resolving first-admin bootstrap configuration.
+
+- **11 Dec**: Replaced seeded demo organizations and invoices with account-created organizations and invoices. Added email/password authentication with hashed passwords and HTTP-only sessions; roles are Supplier, Buyer, Lender, Manager, and Admin. Suppliers register pending and require Manager approval before upload; Managers can approve/restrict Supplier, Buyer, and Lender accounts; Admin bootstraps once and creates Managers. Finance routes now require a matching active session and scope Supplier/Buyer records to their organizations. Removed runtime mock API selection, sample invoice/slip controls, and the Prisma seed script. Lender payout details are AES-256-GCM encrypted at rest using `BANK_DETAILS_ENCRYPTION_KEY`. Set a persistent key and one-time `ADMIN_BOOTSTRAP_TOKEN` in `.env`, create the first Admin through the login page, then remove the bootstrap token. API and frontend TypeScript checks pass; API health and frontend HTTP 200 verified. Database was confirmed empty of demo orgs/invoices before account setup. Chain mode remains `fake` locally; real Cardano signing identity onboarding is still required.
 
 - **11 Dec**: P5 tests and fresh clone. (1) Component tests for the role workflows: supplier (extraction review, waiting for buyer, sealed offers with best value and confirm, disclosure, second-financing demo button), lender (sealed quote form in basis points, no documents or other lender's quote before selection, "not selected" notice, sign pledge, advance only after Cardano confirmation) and buyer (approval mismatch, terms must be accepted, approve with corrected amount). Shared helper `src/test/dom.ts`; the Radix confirm dialog is replaced by a stand-in because its focus trap hangs happy-dom. Web: 36 tests, lint and build pass. (2) Fresh clone of the README steps (`research/fresh-clone-notes.md`): found the committed lockfile expects `@meshsdk/core` but `apps/web/package.json` is uncommitted (frozen install fails), and the API does not build without `prisma generate` (added to the README). 54 API tests, 26 extraction tests pass; Docker and dev-container rebuild not tested (no Docker here). (3) Interviews: none held; only the guide and template were prepared. They need real people.
 - **10 Dec**: P5 wallet, proof data, USD threshold. (1) The wallet button lists installed CIP-30 wallets, connects with Mesh `BrowserWallet` (`@meshsdk/core` 1.9.1, loaded only on first use), refuses a mainnet wallet and shows address and tADA balance; `lib/wallet.ts`. Not tried with a real wallet extension here. CIP-30 cannot tell preprod from preview, so the user must pick preprod in the wallet. (2) Checked proof progress and chain entries: they already came from `InvoiceVeilApi`; the proof panel now also shows the Midnight transaction from the invoice's own chain entries. (3) Mock USD minimum is 100,000 minor units (`MIN1K_USD_V1`), with a test. Web: 24 tests, lint and build pass.
@@ -224,3 +232,27 @@ in an offline transport test, with an intentionally unavailable provider
 correctly yielding incomplete. No provider credentials are exported here, so
 fresh consolidated ledger verification remains pending. No plans, wallets or
 confirmed evidence were modified; pre-existing staging was preserved.
+
+## 11 Dec 2026 — Login setup and responsive story
+
+The login story now stays visible on narrow and short screens and the page can
+scroll instead of clipping its content. API database credential, connection and
+missing-table failures return a specific 503 message during admin setup. Web and
+API builds pass. A live admin setup probe with an invalid body returned the
+expected 503 without creating an account. PostgreSQL still rejects the configured
+`invoice_dev` password; admin creation remains blocked until the database
+credentials are reconciled and migrations are applied.
+
+An optional `CLOUD_DATABASE_URL` now takes precedence over Compose's local
+`DATABASE_URL` in the API and Prisma migration config. Compose passes the value
+to both the dev container and built API, and the README documents migration and
+health checks. A Neon URL is now present in the private `.env`; read-only Prisma
+status connects. Prisma migration config uses the direct Neon endpoint while
+the API retains the pooled URL. The user confirmed the URL belongs to
+`my-neon-project` / `production`; the database had no tables before migration,
+all five migrations applied, Prisma reports the schema up to date, and API
+health reports the database connected. Admin setup with an invalid body now
+returns validation error 400, proving it reaches the database. The connection
+string was removed from the tracked `.env.example` and is absent from tracked
+files. The Neon plugin remains unconnected, so the project and branch identity
+rests on the user's URL confirmation rather than an independent Neon API check.

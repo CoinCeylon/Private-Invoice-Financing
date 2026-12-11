@@ -5,6 +5,8 @@
 import { Readable } from "node:stream";
 import { Router } from "express";
 import type { Response } from "express";
+import type { PrismaClient } from "./generated/prisma/client.js";
+import { accountForRequest } from "./auth.js";
 import type {
   CheckRequest, CheckResult, InvoiceExtraction, SlipExtraction, SlipInstruction,
 } from "@invoice-veil/shared";
@@ -88,20 +90,22 @@ async function errorDetail(upstream: globalThis.Response): Promise<string | null
   return null;
 }
 
-export function extractionRouter(extractionUrl: string): Router {
+export function extractionRouter(extractionUrl: string, prisma?: PrismaClient): Router {
   const router = Router();
 
   // Body: multipart/form-data with one `file` field (PDF, PNG or JPEG). Response: the extraction
   // service's InvoiceExtraction (fields with confidence, line items, review reasons), unchanged.
   router.post("/extract/invoice", async (req, res) => {
-    const { role } = req.query;
-    if (!isDemoRole(role)) {
-      sendError(res, 400, "Query parameter role must be supplier, buyer, lender-a or lender-b.");
-      return;
-    }
-    if (role !== "supplier") {
-      sendError(res, 403, "Only the supplier can upload an invoice.");
-      return;
+    if (prisma) {
+      const account = await accountForRequest(prisma, req);
+      if (!account) { sendError(res, 401, "Sign in to continue."); return; }
+      if (account.role !== "SUPPLIER" || account.status !== "ACTIVE") {
+        sendError(res, 403, "An approved supplier account is required."); return;
+      }
+    } else {
+      const { role } = req.query;
+      if (!isDemoRole(role)) { sendError(res, 400, "The test request needs a valid role."); return; }
+      if (role !== "supplier") { sendError(res, 403, "Only a supplier can upload an invoice."); return; }
     }
     if (!req.is("multipart/form-data")) {
       sendError(res, 415, "Send the invoice as multipart/form-data with a file field.");

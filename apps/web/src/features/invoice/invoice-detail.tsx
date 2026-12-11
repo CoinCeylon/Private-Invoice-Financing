@@ -110,7 +110,7 @@ function InvoiceDetailView({ role, invoiceId }: { role: Role; invoiceId: string 
         <LedgerMessage title="Invoice unavailable" description="The invoice record could not be loaded."
           retry={() => void query.refetch()} pending={query.isFetching} />
       ) : !invoice ? (
-        <LedgerMessage title="Invoice unavailable to this role" description="Open an invoice from this workspace or switch to another demo role." />
+        <LedgerMessage title="Invoice unavailable" description="This invoice is not available to your organization account." />
       ) : (
         <>
           <InvoiceFacts key={`${invoice.id}-facts`} invoice={invoice} />

@@ -3,8 +3,6 @@
 // real: Cardano Preprod registry and Midnight proof-verifier, initialized from testnet environment settings.
 import type { CardanoRegistry, KeyHash, MinimumValueProver, Signer } from "@invoice-veil/shared";
 import { FakeProver, FakeRegistry, fakeKeyHashes, fakeSigner } from "@invoice-veil/shared/fakes";
-import { createCardanoRegistry, createDemoSigner } from "@invoice-veil/cardano-registry";
-import { createMinimumValueProver, midnightConfigFromEnv } from "@invoice-veil/proof-verifier";
 import type { DemoRole } from "./demo-organizations.js";
 
 export const chainModes = ["fake", "real"] as const;
@@ -38,6 +36,14 @@ export function createFakeChain(): ChainServices {
 
 export async function createChainServices(mode: ChainMode): Promise<ChainServices> {
   if (mode === "fake") return createFakeChain();
+
+  // Load the network libraries only for real mode. Fake-mode development does not need the generated Midnight
+  // contract artifacts or the chain SDKs to be initialized.
+  const [{ createCardanoRegistry, createDemoSigner }, { createMinimumValueProver, midnightConfigFromEnv }] =
+    await Promise.all([
+      import("@invoice-veil/cardano-registry"),
+      import("@invoice-veil/proof-verifier"),
+    ]);
 
   const projectId = process.env.BLOCKFROST_PROJECT_ID?.trim();
   if (!projectId) throw new Error("BLOCKFROST_PROJECT_ID is required when CHAIN_MODE=real.");

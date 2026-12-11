@@ -38,6 +38,7 @@ export interface QuoteTerms {
 
 export interface Offer extends QuoteTerms {
   lender: LenderRole;
+  lenderName?: string;
 }
 
 export interface InvoiceFields {
@@ -138,6 +139,7 @@ export interface SupplierInvoice extends InvoiceDetailBase {
   proofMinimum: Money;
   offers: Offer[];
   selectedLender: LenderRole | null;
+  selectedLenderName?: string | null;
   settlement: Settlement;
   supplierPenalty: Money | null;
 }
@@ -182,7 +184,7 @@ export type InvoiceAction =
   | { type: "generate-proof" }
   | { type: "list" }
   | { type: "quote"; terms: QuoteTerms }
-  | { type: "select-offer"; lender: LenderRole }
+  | { type: "select-offer"; lender: string }
   | { type: "sign-pledge" }
   | { type: "send-advance" }
   | { type: "instruct-payment" }

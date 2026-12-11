@@ -31,7 +31,7 @@ export function ApprovalReview({ invoice, actions }: { invoice: BuyerInvoice; ac
         </Notice>
       )}
       <div className="review-grid">
-        <DocumentTabs documents={documents} />
+        <DocumentTabs documents={documents} supplier={invoice.supplier ?? 'Supplier'} buyer={invoice.buyer} />
         <form className="form-stack" noValidate onSubmit={handleSubmit((values) => actions.run({
           type: 'approve',
           amount: amountIn(amount.currency, parseMinorUnits(values.amount) ?? 0),

@@ -23,7 +23,7 @@ export function SlipUpload({ slip, canUpload, actions }: {
   }
 
   return (
-    <Panel title="Transfer slip" subtitle={canUpload ? 'Upload the slip after making the bank transfer. Matching is simulated in this workspace.' : undefined}>
+    <Panel title="Transfer slip" subtitle={canUpload ? 'Upload the transfer confirmation after making the bank transfer.' : undefined}>
       {slip && <SlipResult slip={slip} />}
       {canUpload && (
         <form className="form-stack" onSubmit={(event) => { event.preventDefault(); upload() }}>
@@ -31,8 +31,6 @@ export function SlipUpload({ slip, canUpload, actions }: {
             onFile={(next) => { setFile(next); setError(next ? validateDocumentFile(next) ?? undefined : undefined) }} />
           <div className="action-row">
             <Button type="submit" variant="primary" disabled={busy}>Upload slip</Button>
-            <Button disabled={busy} onClick={() => actions.run({ type: 'upload-slip', source: { kind: 'demo', matches: true } })}>Use matching sample</Button>
-            <Button disabled={busy} onClick={() => actions.run({ type: 'upload-slip', source: { kind: 'demo', matches: false } })}>Use mismatched sample</Button>
           </div>
         </form>
       )}

@@ -1,7 +1,5 @@
 import { Link, Outlet, useLocation, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import {
-  Check,
-  ChevronDown,
   FileText,
   FilePlus2,
   CircleAlert,
@@ -11,68 +9,23 @@ import {
   Moon,
   Sun,
 } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Toaster, toast } from 'sonner'
 import { Button } from '../components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItemIndicator,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '../components/ui/dropdown-menu'
 import { WalletButton } from '../components/wallet-button'
 import type { WalletConnection } from '../components/wallet-button'
 import { connectWallet, formatAda, installedWallets } from '../lib/wallet'
 import type { InstalledWallet } from '../lib/wallet'
-import { isRole, participants, roles } from '../lib/roles'
+import { participants } from '../lib/roles'
 import type { Role } from '../lib/roles'
+import { AuthPage, accountRoleLabel, workspaceRole } from './auth-page'
+import { authApi } from '../lib/auth-api'
+import type { Account } from '../lib/auth-api'
 
 interface AppShellProps {
   role: Role
-  onRoleChange: (role: Role) => void
-}
-
-function RoleSwitcher({ role, onRoleChange }: AppShellProps) {
-  const participant = participants[role]
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button className="role-trigger" aria-label={`${participant.name}, ${participant.role}. Switch role`}>
-          <span className="role-avatar" aria-hidden="true">{participant.initials}</span>
-          <span className="role-trigger-text">
-            <span className="role-organization">{participant.name}</span>
-            <span className="role-title">{participant.role}</span>
-          </span>
-          <ChevronDown className="menu-chevron" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent>
-        <DropdownMenuLabel>Switch demo role</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup value={role} onValueChange={(value) => {
-          if (isRole(value)) onRoleChange(value)
-        }}>
-          {roles.map((option) => (
-            <DropdownMenuRadioItem value={option} key={option}>
-              <span className="role-avatar" aria-hidden="true">{participants[option].initials}</span>
-              <span className="role-trigger-text">
-                <span className="role-organization">{participants[option].name}</span>
-                <span className="role-title">{participants[option].role}</span>
-              </span>
-              <DropdownMenuItemIndicator className="role-indicator">
-                <Check aria-hidden="true" />
-              </DropdownMenuItemIndicator>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
+  account: Account
+  onSignedOut: () => void
 }
 
 type Theme = 'light' | 'dark'
@@ -88,7 +41,7 @@ function getInitialTheme(): Theme {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
-function AppShell({ role, onRoleChange }: AppShellProps) {
+function AppShell({ role, account, onSignedOut }: AppShellProps) {
   const [wallet, setWallet] = useState<WalletConnection>({ status: 'disconnected' })
   const [wallets, setWallets] = useState<InstalledWallet[] | null>(null)
 
@@ -104,6 +57,7 @@ function AppShell({ role, onRoleChange }: AppShellProps) {
   }
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
   const participant = participants[role]
+  const organizationName = account.organization?.name ?? account.name
   const pathname = useLocation({ select: (location) => location.pathname })
   const lastPath = useRef(pathname)
   const main = useRef<HTMLElement>(null)
@@ -145,7 +99,8 @@ function AppShell({ role, onRoleChange }: AppShellProps) {
           <span>invoice<span className="brand-hyphen">-</span>veil</span>
         </Link>
         <div className="topbar-controls">
-          <RoleSwitcher role={role} onRoleChange={onRoleChange} />
+          <div className="account-badge"><span className="role-organization">{organizationName}</span><span className="role-title">{accountRoleLabel(account.role)}</span></div>
+          <Button variant="ghost" onClick={() => { void authApi.logout().finally(onSignedOut) }}>Sign out</Button>
           <span className="topbar-divider" aria-hidden="true" />
           <span className="network-badge"><span className="status-dot" aria-hidden="true" /> Testnet</span>
           <WalletButton
@@ -204,21 +159,39 @@ function AppShell({ role, onRoleChange }: AppShellProps) {
 
 export function WorkspaceRoute() {
   const { role = 'supplier' } = useSearch({ from: '__root__' })
+  const [account, setAccount] = useState<Account | null>(null)
+  const [checked, setChecked] = useState(false)
+  const [authError, setAuthError] = useState('')
   const navigate = useNavigate()
   const pathname = useLocation({ select: (location) => location.pathname })
   const { invoiceId } = useParams({ strict: false })
 
-  function changeRole(nextRole: Role) {
-    const search = { role: nextRole }
-    if (invoiceId) {
-      void navigate({ to: '/invoice/$invoiceId', params: { invoiceId }, search, resetScroll: false })
-      return
+  useEffect(() => {
+    let active = true
+    authApi.me().then(({ account: current }) => {
+      if (active) setAccount(current)
+    }).catch((error: unknown) => {
+      if (active && error instanceof Error && !error.message.includes('Sign in')) setAuthError(error.message)
+    }).finally(() => { if (active) setChecked(true) })
+    return () => { active = false }
+  }, [])
+
+  if (!checked) return <main className="auth-page"><p>Checking your account…</p></main>
+  if (!account) return <AuthPage onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
+  if (account.status === 'PENDING') return <AuthPage initialAccount={account} onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
+  if (account.role === 'ADMIN' || account.role === 'MANAGER') return <AuthPage initialAccount={account} onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
+  const workspace = workspaceRole(account)
+  if (!workspace) return <AuthPage initialAccount={account} onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
+  const currentRole = role === workspace ? role : workspace
+  if (currentRole !== role) {
+    const search = { role: workspace }
+    if (invoiceId) void navigate({ to: '/invoice/$invoiceId', params: { invoiceId }, search, resetScroll: false })
+    else {
+      const to = pathname === '/upload' || pathname === '/invoices' ? '/invoices'
+        : pathname === '/settlement' || pathname === '/defaulted' ? pathname : '/'
+      void navigate({ to, search })
     }
-
-    const to = pathname === '/upload' || pathname === '/invoices' ? '/invoices'
-      : pathname === '/settlement' || pathname === '/defaulted' ? pathname : '/'
-    void navigate({ to, search })
   }
-
-  return <AppShell role={role} onRoleChange={changeRole} />
+  return authError ? <main className="auth-page"><p role="alert">{authError}</p><AuthPage onSignedIn={setAccount} onSignedOut={() => setAccount(null)} /></main>
+    : <AppShell role={workspace} account={account} onSignedOut={() => setAccount(null)} />
 }

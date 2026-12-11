@@ -61,7 +61,7 @@ export function BuyerWorkflow({ invoice, actions }: { invoice: BuyerInvoice; act
       {invoice.confirmedPayment && <Notice title="Payment confirmed by the lender">
         <span className="mono">{formatMoney(invoice.confirmedPayment.amount)}</span> received on {formatDate(invoice.confirmedPayment.arrivalDate)}.
       </Notice>}
-      <Panel title="Supporting documents"><DocumentTabs documents={invoice.documents} /></Panel>
+      <Panel title="Supporting documents"><DocumentTabs documents={invoice.documents} supplier={invoice.supplier ?? 'Supplier'} buyer={invoice.buyer} /></Panel>
     </>
   )
 }
