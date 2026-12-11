@@ -91,8 +91,11 @@ curl "localhost:4000/invoices/INV-2026-0042?role=lender-b"
 
 ## Known limits
 
-- `CHAIN_MODE=real` stops the API at start-up until P1 wires P3's and P4's libraries into `createChainServices`
-  in `src/chain.ts` (registry, the four demo signers from the `CARDANO_*_MNEMONIC` variables, and the prover).
+- `CHAIN_MODE=real` uses the Cardano Preprod registry and Midnight prover. Set `BLOCKFROST_PROJECT_ID`, all four
+  `CARDANO_*_MNEMONIC` variables, `MIDNIGHT_WALLET_SEED`, and `MIDNIGHT_CONTRACT_ADDRESS` in the API environment.
+  These must be testnet-only demo wallets; the API signs Cardano transactions server-side for the selected demo role.
+- The real Cardano adapter currently uses Blockfrost Preprod. Midnight settings and endpoint overrides are documented
+  in the repository `.env.example` and `docs/interfaces.md` § 9.
 - Late payments, penalties and Defaulted (Stage 3) are not built: `late`, `supplierPenalty` and `lenderPenalty`
   are always null and no action leads to `Late` or `Defaulted`.
 - No sign-in: the `role` query parameter decides who is acting.

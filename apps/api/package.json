@@ -14,6 +14,8 @@
     "db:seed": "prisma db seed"
   },
   "dependencies": {
+    "@invoice-veil/cardano-registry": "workspace:*",
+    "@invoice-veil/proof-verifier": "workspace:*",
     "@invoice-veil/shared": "workspace:*",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",

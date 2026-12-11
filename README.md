@@ -291,9 +291,10 @@ Terminal 2:
 VITE_INVOICE_API=http pnpm --filter web dev
 ```
 
-Every screen now uses the API: PostgreSQL, the extraction service, and the chains. Until the Cardano and
-Midnight libraries are wired in, `CHAIN_MODE=fake` (the default) runs the whole flow on in-memory stand-ins;
-the API rebuilds them from the database when it restarts. After `db:seed`, restart the API.
+Every screen now uses the API: PostgreSQL, the extraction service, and the chains. `CHAIN_MODE=fake` (the default)
+runs the whole flow on in-memory stand-ins; the API rebuilds them from the database when it restarts. Set
+`CHAIN_MODE=real` and the testnet credentials in `.env` to use the Cardano Preprod registry and Midnight prover.
+After `db:seed`, restart the API.
 See `apps/api/README.md` for the routes and how the API behaves.
 
 **Read an invoice with the AI**

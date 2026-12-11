@@ -14,7 +14,7 @@ const extractionUrl = process.env.EXTRACTION_URL ?? "http://localhost:8000";
 const indexerIntervalMs = Number(process.env.INDEXER_INTERVAL_MS ?? 5_000);
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
-const chain = createChainServices(mode);
+const chain = await createChainServices(mode);
 
 let lastSlot = -1;
 try {

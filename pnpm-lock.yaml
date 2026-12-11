@@ -177,6 +177,12 @@ importers:
 
   apps/api:
     dependencies:
+      '@invoice-veil/cardano-registry':
+        specifier: workspace:*
+        version: link:../../packages/cardano-registry
+      '@invoice-veil/proof-verifier':
+        specifier: workspace:*
+        version: link:../../packages/proof-verifier
       '@invoice-veil/shared':
         specifier: workspace:*
         version: link:../../packages/shared

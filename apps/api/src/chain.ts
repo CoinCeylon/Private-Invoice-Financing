@@ -1,8 +1,10 @@
 // The chain libraries the API talks to, picked by CHAIN_MODE (docs/interfaces.md D6).
-// fake (default): FakeRegistry and FakeProver from @invoice-veil/shared/fakes, so the whole flow runs without chains.
-// real: P3's @invoice-veil/cardano-registry and P4's @invoice-veil/proof-verifier, wired in by P1 at integration.
+// fake (default): in-memory stand-ins for local development.
+// real: Cardano Preprod registry and Midnight proof-verifier, initialized from testnet environment settings.
 import type { CardanoRegistry, KeyHash, MinimumValueProver, Signer } from "@invoice-veil/shared";
 import { FakeProver, FakeRegistry, fakeKeyHashes, fakeSigner } from "@invoice-veil/shared/fakes";
+import { createCardanoRegistry, createDemoSigner } from "@invoice-veil/cardano-registry";
+import { createMinimumValueProver, midnightConfigFromEnv } from "@invoice-veil/proof-verifier";
 import type { DemoRole } from "./demo-organizations.js";
 
 export const chainModes = ["fake", "real"] as const;
@@ -34,15 +36,34 @@ export function createFakeChain(): ChainServices {
   };
 }
 
-export function createChainServices(mode: ChainMode): ChainServices {
+export async function createChainServices(mode: ChainMode): Promise<ChainServices> {
   if (mode === "fake") return createFakeChain();
-  // Integration (P1): build the registry with createCardanoRegistry(config) and the four demo signers with
-  // createDemoSigner(CARDANO_*_MNEMONIC), the prover with createMinimumValueProver(config), and keyHashes
-  // from the signers. Everything else in the API already codes against these interfaces.
-  throw new Error(
-    "CHAIN_MODE=real needs @invoice-veil/cardano-registry and @invoice-veil/proof-verifier, which are wired in " +
-      "during integration. Use CHAIN_MODE=fake until then.",
-  );
+
+  const projectId = process.env.BLOCKFROST_PROJECT_ID?.trim();
+  if (!projectId) throw new Error("BLOCKFROST_PROJECT_ID is required when CHAIN_MODE=real.");
+  const mnemonicNames = {
+    supplier: "CARDANO_SUPPLIER_MNEMONIC",
+    buyer: "CARDANO_BUYER_MNEMONIC",
+    "lender-a": "CARDANO_LENDER_A_MNEMONIC",
+    "lender-b": "CARDANO_LENDER_B_MNEMONIC",
+  } as const;
+  const signers = Object.fromEntries(await Promise.all(
+    Object.entries(mnemonicNames).map(async ([role, name]) => {
+      const mnemonic = process.env[name]?.trim();
+      if (!mnemonic) throw new Error(`${name} is required when CHAIN_MODE=real.`);
+      return [role, await createDemoSigner(mnemonic)];
+    }),
+  )) as Record<DemoRole, Signer>;
+
+  return {
+    mode: "real",
+    registry: createCardanoRegistry({ network: "preprod", blockfrostProjectId: projectId }),
+    prover: createMinimumValueProver(midnightConfigFromEnv()),
+    keyHashes: Object.fromEntries(
+      Object.entries(signers).map(([role, signer]) => [role, signer.keyHash]),
+    ) as Record<DemoRole, KeyHash>,
+    signer: (role) => signers[role],
+  };
 }
 
 export function roleForKeyHash(chain: ChainServices, keyHash: KeyHash | null): DemoRole | null {
