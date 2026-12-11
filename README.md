@@ -199,6 +199,42 @@ research                  → interview notes (no real names)
 
 ---
 
+## Current status (read this first, if you are a teammate or a coding agent)
+
+Updated 11 Dec 2026. The full state of every area is in `PROGRESS.md`; the plan is `TASKS.md`.
+This section covers **P5 (frontend and research)** on branch `p5-frontend`.
+
+**Done**
+- All Must screens on `apps/web/src/lib/mock-api.ts`: upload and extraction review, buyer approval, proof panel, sealed quotes, offer comparison with net cash, document disclosure, pledge signing, payment instructions, slip upload, lender confirmation, balance, close.
+- Rejected second financing shown as a red "Cardano rejected" panel (`ChainRejection`); demo button in mock mode only.
+- With `VITE_INVOICE_API=http` every screen runs on the real API (`http-api.ts`, owned by P2).
+- Wallet button connects a CIP-30 wallet through Mesh `BrowserWallet` (read only: address and tADA balance).
+- Proof progress and chain entries come only from `InvoiceVeilApi` data. Mock USD minimum is 100,000 minor units (`MIN1K_USD_V1`).
+- Component tests for supplier, lender and buyer workflows (`*.test.tsx` next to each feature, helper in `apps/web/src/test/dom.ts`). Web: 36 tests; lint and build pass.
+- Fresh-clone run of this README: notes in `research/fresh-clone-notes.md`.
+
+**Not done**
+- **Interviews: none held yet** (two were due 30 Nov). Guide and notes template are ready: `research/interview-guide.md`, `research/interviews/`. Do not count the demo transcript there as evidence.
+- Fresh-clone test is only partial: the dev-container rebuild and `docker compose --profile app up --build` were not timed or tested.
+- Wallet connect not tried with a real Eternl or Lace extension on preprod.
+- Browser click-through of the sealed-offer, disclosure and rejection screens is still to do.
+- Demo script for the 3-minute video, pitch deck and revenue slide.
+- The pledge is signed by the lender only (`sign-pledge`); the supplier's selection stands in for their consent. Changing that touches a frozen interface and needs P1's OK.
+
+**Known problems**
+- `apps/web/package.json` (Mesh dependency) is not committed although the lockfile expects it, so `pnpm install --frozen-lockfile` fails on a fresh clone until it is.
+- `docker-compose.yml` has an uncommitted change that maps Postgres to host port 5433; the Ports table below says 5432.
+- The API does not build until `pnpm --filter api db:generate` has run (`src/generated/` is not committed).
+- `vite.config.ts` uses `strictPort`, so a second `pnpm --filter web dev` fails with "Port 5173 is already in use". Stop the first one. `VITE_INVOICE_API` is read at start, so restart to switch between mock and API mode.
+
+**Rules that matter when editing**
+- Follow `CLAUDE.md`. Never change `docs/interfaces.md` or the types in `packages/shared/src` without the user's OK. The web app talks to the backend only through `InvoiceVeilApi` in `apps/web/src/lib/api.ts`.
+- Money is integer minor units; rates are basis points. Fictional data only.
+- Never commit, push or open PRs; leave changes uncommitted for the user.
+- Component tests: use `withDom` and `fakeActions` from `apps/web/src/test/dom.ts`; Radix dialogs hang happy-dom, so mock `confirm-dialog` as the existing tests do.
+
+---
+
 ## How to run
 
 Everything runs inside the dev container. The web app also works on its own with mock data.
@@ -220,9 +256,12 @@ Everything runs inside the dev container. The web app also works on its own with
    This starts PostgreSQL, the Midnight proof server and the extraction service,
    installs the packages and builds `packages/shared`. The first build takes a few minutes.
 
-3. In the container terminal, create the tables and add the demo data. Both are safe to run again.
+3. In the container terminal, generate the Prisma client, create the tables and add the demo data.
+   All of it is safe to run again. (`src/generated/` is not committed, so without the first line the API
+   does not build.)
 
    ```bash
+   pnpm --filter api db:generate
    pnpm --filter api exec prisma migrate deploy
    pnpm --filter api db:seed
    ```
