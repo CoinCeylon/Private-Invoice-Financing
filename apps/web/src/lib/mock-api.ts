@@ -45,7 +45,7 @@ function requireCondition(condition: unknown, message: string): asserts conditio
 
 function threshold(invoice: MockInvoice) {
   const { currency } = invoice.fields.amount
-  return amountIn(currency, currency === 'LKR' ? 10_000_000 : 200_000)
+  return amountIn(currency, currency === 'LKR' ? 10_000_000 : 100_000)
 }
 
 function addChain(

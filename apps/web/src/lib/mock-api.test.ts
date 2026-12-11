@@ -126,4 +126,10 @@ describe('mock invoice workflow', () => {
     })
     expect(await api.getInvoice('lender-b', 'INV-2026-0029')).toMatchObject({ status: 'Defaulted' })
   })
+
+  it('uses the USD 1,000 minimum for USD invoices', async () => {
+    const api = createMockApi({ latency: 0 })
+    expect(await api.getInvoice('supplier', 'INV-2026-0044')).toMatchObject({ proofMinimum: amountIn('USD', 100_000) })
+    expect(await api.getInvoice('supplier', sampleId)).toMatchObject({ proofMinimum: amountIn('LKR', 10_000_000) })
+  })
 })

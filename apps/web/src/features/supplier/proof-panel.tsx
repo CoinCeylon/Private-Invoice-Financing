@@ -1,4 +1,5 @@
 import { Check, Circle, LoaderCircle } from 'lucide-react'
+import { ChainChip } from '../../components/chain-chip'
 import { Button } from '../../components/ui/button'
 import { Notice, Panel } from '../../components/ui/ledger'
 import type { ProofStage, SupplierInvoice } from '../../lib/api'
@@ -13,6 +14,8 @@ const steps: Array<{ stage: ProofStage; label: string; description: string }> = 
 
 export function ProofPanel({ invoice, actions }: { invoice: SupplierInvoice; actions: InvoiceActions }) {
   const active = invoice.proof === 'complete' ? steps.length : steps.findIndex(({ stage }) => stage === invoice.proof)
+  // The proof transaction comes from the invoice's own chain entries, not from a fixed state.
+  const proofEntry = invoice.timeline.find((event) => event.kind === 'chain' && event.chain.network === 'Midnight')
   const below = invoice.fields.amount.minorUnits < invoice.proofMinimum.minorUnits
 
   return (
@@ -32,6 +35,7 @@ export function ProofPanel({ invoice, actions }: { invoice: SupplierInvoice; act
           )
         })}
       </ol>
+      {proofEntry?.kind === 'chain' && <ChainChip {...proofEntry.chain} />}
       {below && <Notice tone="warning" title="The approved amount is below the proof minimum." />}
       <div className="action-row">
         {invoice.status === 'Eligible' ? (
