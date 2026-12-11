@@ -23,12 +23,14 @@ Everything was run inside the existing dev container, which already had Postgres
 - `pnpm --filter api dev` then `GET /health` shows `"database":"connected"`, `"chainMode":"fake"`
 - The `curl -F file=@services/extraction/samples/invoice_0042.pdf ...` example returned INV-2026-0042 / PO-7781 with confidence levels
 - Python venv, `pip install -r requirements-dev.txt`, `pytest -q`: 26 passed
+- `pnpm --filter web dev` with `VITE_INVOICE_API=http` (on port 5180, since 5173 was taken) next to `pnpm --filter api dev`: the page and `src/main.tsx` return 200, and `/api/invoices?role=supplier` through Vite's proxy returns invoice JSON from the database. The browser itself was not driven.
 - `pnpm --filter web test`, `lint`, `build` (24 tests on the committed code; 36 with the new component tests)
 
 ## Not covered
 
 - **Dev Containers rebuild** and the Docker Compose services. This environment has no Docker CLI, so `docker compose --profile app up --build` (port 8080) was not run.
-- `pnpm --filter web dev` and the browser demo were not opened in this test.
+- The browser demo was not clicked through (no browser here), only the dev server and proxy were checked with `curl`.
+- A second `pnpm --filter web dev` fails with "Port 5173 is already in use" if one is already running (`strictPort`). Not a bug, but worth a README line (added to the status section).
 - Mesh wallet connect needs a real CIP-30 browser extension.
 - Midnight and Cardano packages (`contracts/*`, `packages/proof-verifier`, `packages/cardano-registry`) were not installed or tested.
 - The seed ran against the shared dev database, which is what the README tells a new person to do.

@@ -211,11 +211,10 @@ This section covers **P5 (frontend and research)** on branch `p5-frontend`.
 - Wallet button connects a CIP-30 wallet through Mesh `BrowserWallet` (read only: address and tADA balance).
 - Proof progress and chain entries come only from `InvoiceVeilApi` data. Mock USD minimum is 100,000 minor units (`MIN1K_USD_V1`).
 - Component tests for supplier, lender and buyer workflows (`*.test.tsx` next to each feature, helper in `apps/web/src/test/dom.ts`). Web: 36 tests; lint and build pass.
-- Fresh-clone run of this README: notes in `research/fresh-clone-notes.md`.
+- Fresh-clone run of this README (task closed; Docker timing waived): notes in `research/fresh-clone-notes.md`.
 
 **Not done**
-- **Interviews: none held yet** (two were due 30 Nov). Guide and notes template are ready: `research/interview-guide.md`, `research/interviews/`. Do not count the demo transcript there as evidence.
-- Fresh-clone test is only partial: the dev-container rebuild and `docker compose --profile app up --build` were not timed or tested.
+- **Interviews: task closed by the user with one simulated supplier interview; no real interview has been held.** Do not cite it as evidence or user research. Guide and template for real ones: `research/interview-guide.md`, `research/interviews/`.
 - Wallet connect not tried with a real Eternl or Lace extension on preprod.
 - Browser click-through of the sealed-offer, disclosure and rejection screens is still to do.
 - Demo script for the 3-minute video, pitch deck and revenue slide.
