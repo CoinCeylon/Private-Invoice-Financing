@@ -41,8 +41,8 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 | Area | Owner | State |
 |---|---|---|
 | Dev environment | – | Done. Compose runs Postgres 16, Midnight proof server (6300) and the extraction service. Dev container pins all tools and keeps `node_modules` / `.venv` in Docker volumes. An optional `CLOUD_DATABASE_URL` overrides the local API/Prisma connection. `apps/api/Dockerfile` and `apps/web/Dockerfile` (Caddy) build; `docker compose --profile app up --build` runs the built app on http://localhost:8080. Versions table in the README. |
-| Frontend `apps/web` | P5 | Connected to the authenticated API. Login/register replaces role switching; organization account data is shown per session. Includes Admin/Manager account consoles, supplier approval, and real buyer selection on uploads. Login story and animation remain visible across narrow and short viewports with page scrolling. No live sample invoice or slip controls. |
-| Backend `apps/api` | P2 | Session auth and role authorization added. No runtime seed; account-created organizations, supplier approval gate, Manager restrictions, Admin manager creation, organization-scoped finance routes, and encrypted lender payout details. Finance endpoints require an authenticated role-matching session. Database connection and migration errors now return actionable 503 messages. See `apps/api/README.md`. |
+| Frontend `apps/web` | P5 | Connected to the authenticated API. Login/register replaces role switching; organization account data is shown per session. Separate super admin and manager dashboards show application totals, workflow summaries, recent invoices, supplier approvals, and account controls; super admin can also create and restrict managers. Login story and animation remain visible across narrow and short viewports with page scrolling. No live sample invoice or slip controls. |
+| Backend `apps/api` | P2 | Session auth and role authorization added. No runtime seed; account-created organizations, supplier approval gate, Manager restrictions, Admin manager creation, organization-scoped finance routes, and encrypted lender payout details. Restricted management summary aggregates accounts, organizations, invoices, payments, offers, documents, and recent activity. Finance endpoints require an authenticated role-matching session. Database connection and migration errors now return actionable 503 messages. See `apps/api/README.md`. |
 | Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario and drive the API in fake mode. Used by the web app (`routes`, money types). No test runner in the package itself; the API tests cover the fakes. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
 | Cardano `contracts/cardano` | P3 | Not started (folder does not exist yet). No preprod wallets or spike recorded. |
@@ -256,3 +256,17 @@ returns validation error 400, proving it reaches the database. The connection
 string was removed from the tracked `.env.example` and is absent from tracked
 files. The Neon plugin remains unconnected, so the project and branch identity
 rests on the user's URL confirmation rather than an independent Neon API check.
+
+## 11 Dec 2026 — Management dashboards
+
+Added separate super admin and manager dashboard views. Both show application
+totals, organization/account mix, invoice status and value by currency, payment
+activity, recent invoices, and pending supplier approvals. Super admin retains
+all manager account actions and can create/restrict managers. A restricted
+`GET /management/summary` endpoint supplies aggregate data without document or
+bank details. API and frontend builds, API typecheck, and focused summary
+authorization/aggregation tests pass. The new dashboard was not exercised with
+a signed-in browser session in this workspace. A Neon registration timeout was
+also observed in the API logs; password hashing now runs before the organization
+transaction, with a longer transaction window. Registration was not re-run
+against the production branch because that would create a real account.

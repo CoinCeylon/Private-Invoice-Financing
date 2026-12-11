@@ -1,8 +1,9 @@
 import { ArrowRight, Building2, FileText, Layers, LockKeyhole, ShieldCheck } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '../components/ui/button'
 import { authApi } from '../lib/auth-api'
 import type { Account, AccountRole } from '../lib/auth-api'
+import { ManagementDashboard } from './management-dashboard'
 
 interface AuthPageProps {
   initialAccount?: Account
@@ -19,19 +20,10 @@ export function AuthPage({ initialAccount, onSignedIn, onSignedOut }: AuthPagePr
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [accounts, setAccounts] = useState<Account[]>([])
   const [form, setForm] = useState({
     name: '', email: '', password: '', organization: '', role: 'SUPPLIER' as 'SUPPLIER' | 'BUYER' | 'LENDER',
     bankName: '', bankBranch: '', bankAccount: '', token: '',
   })
-  const [manager, setManager] = useState({ name: '', email: '', password: '' })
-
-  useEffect(() => {
-    if (!account || (account.role !== 'ADMIN' && account.role !== 'MANAGER')) return
-    authApi.accounts().then((result) => setAccounts(result.accounts)).catch((reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : 'Could not load accounts.')
-    })
-  }, [account])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -72,54 +64,11 @@ export function AuthPage({ initialAccount, onSignedIn, onSignedOut }: AuthPagePr
   async function signOut() {
     await authApi.logout().catch(() => undefined)
     setAccount(null)
-    setAccounts([])
     onSignedOut()
   }
 
-  async function changeStatus(target: Account, status: 'ACTIVE' | 'SUSPENDED') {
-    setError('')
-    try {
-      const result = await authApi.setStatus(target.id, status)
-      setAccounts((current) => current.map((item) => item.id === result.account.id ? result.account : item))
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update the account.')
-    }
-  }
-
-  async function addManager(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError('')
-    try {
-      const result = await authApi.createManager(manager)
-      setAccounts((current) => [result.account, ...current])
-      setManager({ name: '', email: '', password: '' })
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create manager.')
-    }
-  }
-
   if (account && (account.role === 'ADMIN' || account.role === 'MANAGER')) {
-    return <main className="auth-page"><section className="auth-card auth-card--wide">
-      <header className="auth-heading"><p className="eyebrow">Account administration</p><h1>{account.role === 'ADMIN' ? 'Admin console' : 'Manager console'}</h1>
-        <p>Signed in as {account.name} · {account.email}</p></header>
-      {error && <p className="auth-error" role="alert">{error}</p>}
-      {account.role === 'ADMIN' && <form className="auth-inline-form" onSubmit={(event) => void addManager(event)}>
-        <h2>Create manager account</h2>
-        <label>Name<input required maxLength={120} value={manager.name} onChange={(event) => setManager({ ...manager, name: event.target.value })} /></label>
-        <label>Email<input required type="email" value={manager.email} onChange={(event) => setManager({ ...manager, email: event.target.value })} /></label>
-        <label>Temporary password<input required minLength={12} type="password" value={manager.password} onChange={(event) => setManager({ ...manager, password: event.target.value })} /></label>
-        <Button type="submit">Create manager</Button>
-      </form>}
-      <h2>Accounts</h2>
-      <div className="account-table">{accounts.map((item) => <article className="account-row" key={item.id}>
-        <div><strong>{item.organization?.name ?? item.name}</strong><span>{item.email} · {item.role} · {item.status}</span></div>
-        <div className="account-actions">{item.role === 'SUPPLIER' && item.status === 'PENDING' && <Button onClick={() => void changeStatus(item, 'ACTIVE')}>Approve supplier</Button>}
-          {(item.role === 'SUPPLIER' || item.role === 'BUYER' || item.role === 'LENDER' || (account.role === 'ADMIN' && item.role === 'MANAGER')) &&
-            <Button variant="outline" onClick={() => void changeStatus(item, item.status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED')}>{item.status === 'SUSPENDED' ? 'Restore' : 'Restrict'}</Button>}
-        </div>
-      </article>)}</div>
-      <Button variant="ghost" onClick={() => void signOut()}>Sign out</Button>
-    </section></main>
+    return <ManagementDashboard account={account} onSignedOut={() => { setAccount(null); onSignedOut() }} />
   }
 
   if (account) return <main className="auth-page"><section className="auth-card">

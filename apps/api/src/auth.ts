@@ -143,6 +143,7 @@ export async function registerAccount(prisma: PrismaClient, body: unknown, res: 
     throw invalidInput("Lender accounts need a bank name, branch, and account number for payment instructions.");
   }
   const organizationRole = role;
+  const hashedPassword = await passwordHash(pass);
   try {
     const account = await prisma.$transaction(async (tx) => {
       const organization = await tx.organization.create({ data: {
@@ -152,10 +153,10 @@ export async function registerAccount(prisma: PrismaClient, body: unknown, res: 
         } : {}),
       } });
       return tx.userAccount.create({ data: {
-        email: emailAddress, displayName: name, passwordHash: await passwordHash(pass), role,
+        email: emailAddress, displayName: name, passwordHash: hashedPassword, role,
         status: role === "SUPPLIER" ? "PENDING" : "ACTIVE", organizationId: organization.id,
       }, include: { organization: true } });
-    });
+    }, { maxWait: 10_000, timeout: 15_000 });
     if (account.status === "ACTIVE") await newSession(prisma, account, res);
     return publicAccount(account);
   } catch (error) {
@@ -213,6 +214,58 @@ export async function adminAccounts(prisma: PrismaClient, actor: AccountWithOrga
     where: actor.role === "MANAGER" ? { role: { in: ["SUPPLIER", "BUYER", "LENDER"] } } : {},
     include: { organization: true }, orderBy: { createdAt: "desc" },
   });
+}
+
+export async function managementSummary(prisma: PrismaClient, actor: AccountWithOrganization) {
+  requireThat(actor.role === "ADMIN" || actor.role === "MANAGER", () => forbidden("Managers or admins only."));
+  const [accountGroups, organizationGroups, invoiceGroups, paymentGroups, offers, documents, recent] = await Promise.all([
+    prisma.userAccount.groupBy({ by: ["role", "status"], _count: { _all: true } }),
+    prisma.organization.groupBy({ by: ["role"], _count: { _all: true } }),
+    prisma.invoice.groupBy({ by: ["status", "currency"], _count: { _all: true }, _sum: { amountMinor: true } }),
+    prisma.payment.groupBy({ by: ["kind", "currency"], _count: { _all: true }, _sum: { amountMinor: true } }),
+    prisma.offer.count(),
+    prisma.document.count(),
+    prisma.invoice.findMany({
+      take: 5, orderBy: { createdAt: "desc" },
+      select: {
+        id: true, reference: true, status: true, currency: true, amountMinor: true, createdAt: true,
+        supplier: { select: { name: true } }, buyer: { select: { name: true } },
+      },
+    }),
+  ]);
+  return {
+    accounts: {
+      total: accountGroups.reduce((sum, group) => sum + group._count._all, 0),
+      active: accountGroups.filter((group) => group.status === "ACTIVE").reduce((sum, group) => sum + group._count._all, 0),
+      pending: accountGroups.filter((group) => group.status === "PENDING").reduce((sum, group) => sum + group._count._all, 0),
+      suspended: accountGroups.filter((group) => group.status === "SUSPENDED").reduce((sum, group) => sum + group._count._all, 0),
+      byRole: accountGroups.map((group) => ({ role: group.role, status: group.status, count: group._count._all })),
+    },
+    organizations: {
+      total: organizationGroups.reduce((sum, group) => sum + group._count._all, 0),
+      byRole: organizationGroups.map((group) => ({ role: group.role, count: group._count._all })),
+    },
+    invoices: {
+      total: invoiceGroups.reduce((sum, group) => sum + group._count._all, 0),
+      groups: invoiceGroups.map((group) => ({
+        status: group.status, currency: group.currency, count: group._count._all,
+        amountMinor: (group._sum.amountMinor ?? 0n).toString(),
+      })),
+    },
+    payments: {
+      total: paymentGroups.reduce((sum, group) => sum + group._count._all, 0),
+      groups: paymentGroups.map((group) => ({
+        kind: group.kind, currency: group.currency, count: group._count._all,
+        amountMinor: (group._sum.amountMinor ?? 0n).toString(),
+      })),
+    },
+    offers,
+    documents,
+    recentInvoices: recent.map((invoice) => ({
+      ...invoice, amountMinor: invoice.amountMinor.toString(), createdAt: invoice.createdAt.toISOString(),
+      supplier: invoice.supplier.name, buyer: invoice.buyer.name,
+    })),
+  };
 }
 
 export async function setAccountStatus(prisma: PrismaClient, actor: AccountWithOrganization, id: string, status: AccountStatus) {

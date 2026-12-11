@@ -10,6 +10,22 @@ export interface Account {
   organization: { id: string; name: string } | null
 }
 
+export interface ManagementSummary {
+  accounts: {
+    total: number; active: number; pending: number; suspended: number
+    byRole: Array<{ role: AccountRole; status: AccountStatus; count: number }>
+  }
+  organizations: { total: number; byRole: Array<{ role: 'SUPPLIER' | 'BUYER' | 'LENDER'; count: number }> }
+  invoices: { total: number; groups: Array<{ status: string; currency: string; count: number; amountMinor: string }> }
+  payments: { total: number; groups: Array<{ kind: string; currency: string; count: number; amountMinor: string }> }
+  offers: number
+  documents: number
+  recentInvoices: Array<{
+    id: string; reference: string; status: string; currency: string; amountMinor: string
+    createdAt: string; supplier: string; buyer: string
+  }>
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response
   try {
@@ -48,6 +64,7 @@ export const authApi = {
     }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   accounts: () => request<{ accounts: Account[] }>('/management/accounts'),
+  summary: () => request<ManagementSummary>('/management/summary'),
   setStatus: (id: string, status: 'ACTIVE' | 'SUSPENDED') => request<{ account: Account }>(`/management/accounts/${encodeURIComponent(id)}`, {
     method: 'PATCH', body: JSON.stringify({ status }),
   }),

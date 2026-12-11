@@ -7,7 +7,7 @@ import type { Role } from "./contract.js";
 import { isDemoRole } from "./demo-organizations.js";
 import {
   accountForRequest, adminAccounts, bootstrapAdmin, clearAuthCookie, createManager, login, logout,
-  publicAccount, registerAccount, requireAccount, setAccountStatus,
+  managementSummary, publicAccount, registerAccount, requireAccount, setAccountStatus,
 } from "./auth.js";
 import { errorHandler, forbidden, invalidInput, notFound, requireThat } from "./errors.js";
 import { extractionRouter } from "./extraction.js";
@@ -102,6 +102,10 @@ export function createApp(services: Services, options: AppOptions = {}): express
   app.get("/management/accounts", async (req, res) => {
     const actor = await requireAccount(prisma, req);
     res.json({ accounts: (await adminAccounts(prisma, actor)).map(publicAccount) });
+  });
+  app.get("/management/summary", async (req, res) => {
+    const actor = await requireAccount(prisma, req);
+    res.json(await managementSummary(prisma, actor));
   });
   app.post("/management/managers", async (req, res) => {
     const actor = await requireAccount(prisma, req);

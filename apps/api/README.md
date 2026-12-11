@@ -61,6 +61,7 @@ Errors are `{ "error": "<sentence>", "code": "..." }`.
 | `POST /auth/bootstrap-admin` | one-time owner setup, gated by `ADMIN_BOOTSTRAP_TOKEN` |
 | `GET /organizations/buyers` | active buyer organizations available to an approved supplier |
 | `GET /management/accounts`, `PATCH /management/accounts/:id` | manager/admin account approval and restriction |
+| `GET /management/summary` | manager/admin application totals, financial workflow counts, and recent invoice activity |
 | `POST /management/managers` | admin-only manager creation |
 
 ## Where things are
