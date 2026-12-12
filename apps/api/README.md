@@ -52,6 +52,7 @@ Errors are `{ "error": "<sentence>", "code": "..." }`.
 | `GET /invoices` | `InvoiceSummary[]` the role can see |
 | `GET /invoices/:id` | `InvoiceDetail` for the role; 404 when missing or not visible (never says which) |
 | `POST /invoices` | approved supplier upload, multipart with required `file` and `buyerId` → 201 `{ id }` |
+| `POST /invoices/:id/extract` | supplier reruns extraction on the stored document of a draft invoice |
 | `POST /invoices/:id/actions` | an `InvoiceAction` as JSON → 204. Slip file: multipart with `action` (JSON string) and `file` |
 | `GET /invoices/:id/documents/:kind` | the stored file (`invoice`, `purchase-order`, `delivery-receipt`, `slip`), same visibility as the data |
 | `GET /health` | database status and `chainMode` |

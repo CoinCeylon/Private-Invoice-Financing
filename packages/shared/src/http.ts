@@ -9,6 +9,10 @@ export const routes = {
   invoices: "/invoices",
   /** GET -> InvoiceDetail, or 404 when missing or not visible to the role (http-api returns null). */
   invoice: (id: string) => `/invoices/${encodeURIComponent(id)}`,
+  /** DELETE (supplier) -> 204. Allowed before any lender pledge is submitted; registered entries are cancelled. */
+  deleteInvoice: (id: string) => `/invoices/${encodeURIComponent(id)}`,
+  /** POST (supplier draft) -> InvoiceFields after rerunning extraction against the stored invoice document. */
+  rerunInvoiceExtraction: (id: string) => `/invoices/${encodeURIComponent(id)}/extract`,
   /**
    * POST an InvoiceAction -> 204.
    * JSON body, except `upload-slip` with `source.kind === "upload"`: multipart with a JSON string field

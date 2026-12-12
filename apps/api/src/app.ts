@@ -15,7 +15,7 @@ import { listInvoices, loadInvoice } from "./invoice-store.js";
 import type { Services } from "./services.js";
 import { formFile, isMultipart, readMultipart } from "./uploads.js";
 import { canView, documentIdFor, ledgerSnapshot, project, summarize } from "./views.js";
-import { parseAction, performAction, uploadInvoice } from "./workflow.js";
+import { deleteInvoiceBeforePledge, parseAction, performAction, rerunInvoiceExtraction, uploadInvoice } from "./workflow.js";
 
 async function roleOf(prisma: Services["prisma"], req: Request): Promise<Role> {
   const account = await requireAccount(prisma, req);
@@ -55,6 +55,25 @@ export function createApp(services: Services, options: AppOptions = {}): express
     } catch {
       res.status(503).json({ status: "error", database: "unreachable", chainMode: services.chain.mode });
     }
+  });
+
+  app.get("/health/networks", async (_req, res) => {
+    const extractionUrl = options.extractionUrl;
+    let extraction: "up" | "down" = "down";
+    if (extractionUrl) {
+      try {
+        const response = await fetch(`${extractionUrl}/health`, { signal: AbortSignal.timeout(2_000) });
+        extraction = response.ok ? "up" : "down";
+      } catch { extraction = "down"; }
+    }
+    const live = services.chain.mode === "real";
+    res.json({
+      timestamp: new Date().toISOString(),
+      cardano: live ? "up" : "simulated",
+      midnight: live ? "up" : "simulated",
+      gemini: extraction === "up" ? "up" : "down",
+      chainMode: services.chain.mode,
+    });
   });
 
   app.post("/auth/register", async (req, res) => {
@@ -155,6 +174,21 @@ export function createApp(services: Services, options: AppOptions = {}): express
     const invoice = await loadInvoice(prisma, param(req, "id"));
     if (!invoice || !canView(role, invoice, account.organizationId ?? undefined)) throw notFound();
     res.json(project(role, invoice, await viewContext(services, role, [invoice], { openings: true }), account.organizationId ?? undefined));
+  });
+
+  app.delete("/invoices/:id", async (req, res) => {
+    const role = await roleOf(prisma, req);
+    const account = await requireAccount(prisma, req);
+    requireThat(role === "supplier", () => forbidden("Only the supplier can delete this invoice."));
+    await deleteInvoiceBeforePledge(services, param(req, "id"), account.organizationId ?? "");
+    res.status(204).end();
+  });
+
+  app.post("/invoices/:id/extract", async (req, res) => {
+    const role = await roleOf(prisma, req);
+    const account = await requireAccount(prisma, req);
+    requireThat(role === "supplier", () => forbidden("Only the supplier can run invoice extraction."));
+    res.json(await rerunInvoiceExtraction(services, param(req, "id"), account.organizationId ?? ""));
   });
 
   // JSON InvoiceAction, or (slip upload) multipart with a JSON string field `action` and a `file` field.

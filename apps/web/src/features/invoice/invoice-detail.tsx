@@ -1,10 +1,15 @@
-import { Link, useParams, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { BadgeCheck, Clock3, Link2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { ChainRejection } from '../../components/chain-rejection'
 import { ChainChip } from '../../components/chain-chip'
+import { ConfirmDialog } from '../../components/ui/confirm-dialog'
+import { Button } from '../../components/ui/button'
 import { LedgerMessage, LoadingLedger, Notice, PageIntro, Panel, StatusBadge } from '../../components/ui/ledger'
 import { VeiledAmount } from '../../components/veiled-amount'
 import type { InvoiceDetail, TimelineEntry } from '../../lib/api'
+import { invoiceVeilApi } from '../../lib/http-api'
 import { formatDate, formatTimestamp } from '../../lib/dates'
 import { formatMoney, formatRate } from '../../lib/money'
 import type { Role } from '../../lib/roles'
@@ -90,6 +95,21 @@ export function InvoiceDetailPage() {
 function InvoiceDetailView({ role, invoiceId }: { role: Role; invoiceId: string }) {
   const query = useInvoice(role, invoiceId)
   const actions = useInvoiceActions(role, invoiceId)
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const deletion = useMutation({
+    mutationFn: () => invoiceVeilApi.deleteInvoice(role, invoiceId),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['invoice', invoiceId] }),
+        client.invalidateQueries({ queryKey: ['invoices'] }),
+        client.invalidateQueries({ queryKey: ['ledgerSnapshot'] }),
+      ])
+      toast.success('Invoice deleted')
+      await navigate({ to: '/invoices', search: { role } })
+    },
+    onError: (error) => toast.error(error.message),
+  })
   const invoice = query.data
   const settlementView = invoice && (invoice.lenderAssigned ||
     (role === 'buyer' && isSettlementStatus(invoice.status)))
@@ -104,8 +124,24 @@ function InvoiceDetailView({ role, invoiceId }: { role: Role; invoiceId: string 
         {backLabel}
       </Link>
       <div className="detail-heading">
-        <PageIntro title={<>Invoice <span className="mono detail-reference">{invoiceId}</span></>} action={invoice && <StatusBadge status={invoice.status} />} />
+        <PageIntro title={<>Invoice <span className="mono detail-reference">{invoiceId}</span></>} action={invoice && (
+          <div className="action-row">
+            {invoice.viewer === 'supplier' && invoice.canDelete && (
+              <ConfirmDialog
+                trigger={<Button disabled={deletion.isPending}>Delete invoice</Button>}
+                title="Delete this invoice?"
+                description="This removes the invoice and its stored documents. If it is registered but not pledged, the Cardano entry will be cancelled first. This cannot be undone."
+                confirm={deletion.isPending ? 'Deleting…' : 'Delete invoice'}
+                onConfirm={() => deletion.mutate()}
+              />
+            )}
+            <StatusBadge status={invoice.status} />
+          </div>
+        )} />
       </div>
+      {invoice?.viewer === 'supplier' && !invoice.canDelete && (
+        <p className="muted">Deletion is unavailable after a lender starts the pledge process or while chain activity is pending.</p>
+      )}
       {query.isPending ? <LoadingLedger label="Loading invoice" /> : query.isError && !invoice ? (
         <LedgerMessage title="Invoice unavailable" description="The invoice record could not be loaded."
           retry={() => void query.refetch()} pending={query.isFetching} />

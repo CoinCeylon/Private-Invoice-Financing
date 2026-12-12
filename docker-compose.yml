@@ -69,5 +69,57 @@ services:
       api:
         condition: service_healthy
 
+  # Source-mounted development app with Vite HMR and API/shared-package watchers.
+  # Use --profile dev for live reload; use --profile app for the compiled production-style containers.
+  dev-app:
+    profiles: ["dev"]
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    working_dir: /workspace
+    init: true
+    command:
+      - sh
+      - -lc
+      - >-
+        pnpm install --frozen-lockfile
+        && pnpm --filter @invoice-veil/shared build
+        && pnpm --filter api exec prisma generate
+        && pnpm --filter api exec prisma migrate deploy
+        && pnpm --recursive --parallel --filter @invoice-veil/shared --filter api --filter web dev
+    volumes:
+      - .:/workspace:cached
+      - dev_root_node_modules:/workspace/node_modules
+      - dev_api_node_modules:/workspace/apps/api/node_modules
+      - dev_web_node_modules:/workspace/apps/web/node_modules
+      - dev_shared_node_modules:/workspace/packages/shared/node_modules
+      - dev_cardano_node_modules:/workspace/packages/cardano-registry/node_modules
+      - dev_proof_node_modules:/workspace/packages/proof-verifier/node_modules
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      CLOUD_DATABASE_URL: "${CLOUD_DATABASE_URL:-}"
+      CLOUD_DATABASE_DIRECT_URL: "${CLOUD_DATABASE_DIRECT_URL:-}"
+      EXTRACTION_URL: http://extraction:8000
+      INVOICE_API_UPSTREAM: http://localhost:4000
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "500"
+      CHAIN_MODE: "${CHAIN_MODE:-fake}"
+      ADMIN_BOOTSTRAP_TOKEN: "${ADMIN_BOOTSTRAP_TOKEN:-}"
+      BANK_DETAILS_ENCRYPTION_KEY: "${BANK_DETAILS_ENCRYPTION_KEY:-}"
+    ports:
+      - "127.0.0.1:5173:5173"
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      extraction:
+        condition: service_started
+
 volumes:
   postgres_data:
+  dev_root_node_modules:
+  dev_api_node_modules:
+  dev_web_node_modules:
+  dev_shared_node_modules:
+  dev_cardano_node_modules:
+  dev_proof_node_modules:

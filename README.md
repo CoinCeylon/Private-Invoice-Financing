@@ -276,6 +276,20 @@ Open http://localhost:8080. This builds `apps/api/Dockerfile` and `apps/web/Dock
 PostgreSQL and the extraction service. The API applies database migrations when it starts. Stop it with
 `docker compose --profile app stop api web`.
 
+**Live-reload development in Docker**
+
+The built app above serves compiled files, so source edits need a rebuild. For automatic reload, use the
+source-mounted development profile instead:
+
+```bash
+docker compose --profile app stop api web
+docker compose --profile dev up --build
+```
+
+Open http://localhost:5173. Vite reloads web edits, and the API watcher restarts on API edits. The first start
+installs workspace dependencies, generates the Prisma client, and applies existing migrations. Stop the dev
+app with `docker compose --profile dev stop dev-app`; dependency or Dockerfile changes need a rebuild.
+
 ### Tests
 
 ```bash
@@ -305,6 +319,8 @@ pytest -q
 | 5432 | PostgreSQL |
 | 6300 | Midnight proof server |
 | 8080 | The built app (only with `--profile app`) |
+| 5173 | The live-reload web app (only with `--profile dev`) |
+| 4000 | The live-reload API (only with `--profile dev`) |
 
 The extraction service is reachable only from inside Docker, through the API.
 If a page does not open, check the **Ports** tab in VS Code.

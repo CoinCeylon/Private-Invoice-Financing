@@ -221,12 +221,15 @@ export async function managementSummary(prisma: PrismaClient, actor: AccountWith
   const [accountGroups, organizationGroups, invoiceGroups, paymentGroups, offers, documents, recent] = await Promise.all([
     prisma.userAccount.groupBy({ by: ["role", "status"], _count: { _all: true } }),
     prisma.organization.groupBy({ by: ["role"], _count: { _all: true } }),
-    prisma.invoice.groupBy({ by: ["status", "currency"], _count: { _all: true }, _sum: { amountMinor: true } }),
+    prisma.invoice.groupBy({
+      by: ["status", "currency"], where: { status: { not: "CANCELLED" } },
+      _count: { _all: true }, _sum: { amountMinor: true },
+    }),
     prisma.payment.groupBy({ by: ["kind", "currency"], _count: { _all: true }, _sum: { amountMinor: true } }),
     prisma.offer.count(),
     prisma.document.count(),
     prisma.invoice.findMany({
-      take: 5, orderBy: { createdAt: "desc" },
+      where: { status: { not: "CANCELLED" } }, take: 5, orderBy: { createdAt: "desc" },
       select: {
         id: true, reference: true, status: true, currency: true, amountMinor: true, createdAt: true,
         supplier: { select: { name: true } }, buyer: { select: { name: true } },

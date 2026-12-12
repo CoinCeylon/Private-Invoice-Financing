@@ -29,6 +29,33 @@ interface AppShellProps {
 }
 
 type Theme = 'light' | 'dark'
+type NetworkStatus = 'checking' | 'up' | 'down' | 'simulated'
+
+function useNetworkStatus() {
+  const [status, setStatus] = useState({ cardano: 'checking' as NetworkStatus, midnight: 'checking' as NetworkStatus, gemini: 'checking' as NetworkStatus })
+  useEffect(() => {
+    let active = true
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/health/networks')
+        if (!response.ok) throw new Error('health unavailable')
+        const value = await response.json()
+        if (active) setStatus({ cardano: value.cardano, midnight: value.midnight, gemini: value.gemini })
+      } catch {
+        if (active) setStatus({ cardano: 'down', midnight: 'down', gemini: 'down' })
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 5_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [])
+  return status
+}
+
+function NetworkRow({ label, status, ai = false }: { label: string; status: NetworkStatus; ai?: boolean }) {
+  const wording = status === 'up' ? 'Live' : status === 'down' ? 'Unavailable' : status === 'simulated' ? 'Simulated' : 'Checking'
+  return <span title={`${label}: ${wording}`} aria-label={`${label}: ${wording}`}><span className={`network-node${ai ? ' network-node--ai' : ''} network-node--${status}`} aria-hidden="true" />{label}<small className="network-state">{wording}</small></span>
+}
 
 function getInitialTheme(): Theme {
   try {
@@ -42,6 +69,7 @@ function getInitialTheme(): Theme {
 }
 
 function AppShell({ role, account, onSignedOut }: AppShellProps) {
+  const networks = useNetworkStatus()
   const [wallet, setWallet] = useState<WalletConnection>({ status: 'disconnected' })
   const [wallets, setWallets] = useState<InstalledWallet[] | null>(null)
 
@@ -139,9 +167,9 @@ function AppShell({ role, account, onSignedOut }: AppShellProps) {
         <div className="sidebar-footer">
           <div className="sidebar-networks">
             <p className="eyebrow">Networks</p>
-            <span><span className="network-node" aria-hidden="true" /> Cardano preprod</span>
-            <span><span className="network-node" aria-hidden="true" /> Midnight</span>
-            <span><span className="network-node network-node--ai" aria-hidden="true" /> Gemini extraction</span>
+            <NetworkRow label="Cardano preprod" status={networks.cardano} />
+            <NetworkRow label="Midnight" status={networks.midnight} />
+            <NetworkRow label="Gemini extraction" status={networks.gemini} ai />
           </div>
           <Button variant="ghost" className="theme-button" onClick={toggleTheme} aria-pressed={theme === 'dark'}>
             {theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}

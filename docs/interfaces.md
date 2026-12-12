@@ -197,6 +197,8 @@ yet). Bodies and responses are the types in `apps/web/src/lib/api.ts`.
 | `listInvoices(role)` | `GET /invoices` | `InvoiceSummary[]` |
 | `getInvoice(role, id)` | `GET /invoices/:id` | `InvoiceDetail`; 404 → `null` |
 | `uploadInvoice(role, file?)` | `POST /invoices` (multipart, optional `file`) | 201 `{ "id": "..." }` |
+| `deleteInvoice(role, id)` | `DELETE /invoices/:id` (supplier only) | 204; only before a lender pledge is submitted; cancels an available Cardano entry first |
+| `rerunInvoiceExtraction(role, id)` | `POST /invoices/:id/extract` (supplier draft only) | `InvoiceFields`; reruns extraction using the stored original document |
 | `act(role, id, action)` | `POST /invoices/:id/actions` | 204 |
 | (document viewer) | `GET /invoices/:id/documents/:kind` | file bytes |
 

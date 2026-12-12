@@ -5,7 +5,7 @@ export const invoiceStatuses = [
   'Draft', 'Awaiting buyer review', 'Available', 'Eligible', 'Listed', 'Offers received',
   'Offer selected', 'Pledged', 'Advance paid', 'Payment instructed', 'Slip uploaded',
   'Paid by buyer – awaiting lender', 'Payment confirmed', 'Late', 'Disputed',
-  'Balance sent', 'Defaulted', 'Closed',
+  'Balance sent', 'Defaulted', 'Closed', 'Cancelled',
 ] as const
 
 export type InvoiceStatus = (typeof invoiceStatuses)[number]
@@ -139,6 +139,7 @@ interface InvoiceDetailBase extends InvoiceSummary {
 
 export interface SupplierInvoice extends InvoiceDetailBase {
   viewer: 'supplier'
+  canDelete: boolean
   documents: InvoiceDocuments
   fields: InvoiceFields
   proof: ProofStage | null
@@ -199,5 +200,7 @@ export interface InvoiceVeilApi {
   listInvoices(role: Role, signal?: AbortSignal): Promise<InvoiceSummary[]>
   getInvoice(role: Role, id: string, signal?: AbortSignal): Promise<InvoiceDetail | null>
   uploadInvoice(role: Role, file?: File, buyerId?: string): Promise<string>
+  deleteInvoice(role: Role, id: string): Promise<void>
+  rerunInvoiceExtraction(role: Role, id: string): Promise<InvoiceFields>
   act(role: Role, id: string, action: InvoiceAction): Promise<void>
 }
