@@ -6,7 +6,7 @@ import { viewContext } from "./checks.js";
 import type { Role } from "./contract.js";
 import { isDemoRole } from "./demo-organizations.js";
 import {
-  accountForRequest, adminAccounts, bootstrapAdmin, clearAuthCookie, createManager, login, logout,
+  accountForRequest, adminAccounts, approvePendingAccounts, bootstrapAdmin, clearAuthCookie, createManager, login, logout,
   managementSummary, publicAccount, registerAccount, requireAccount, setAccountStatus,
 } from "./auth.js";
 import { errorHandler, forbidden, invalidInput, notFound, requireThat } from "./errors.js";
@@ -19,7 +19,7 @@ import { parseAction, performAction, uploadInvoice } from "./workflow.js";
 
 async function roleOf(prisma: Services["prisma"], req: Request): Promise<Role> {
   const account = await requireAccount(prisma, req);
-  if (account.status === "PENDING") throw forbidden("Your supplier account is waiting for manager approval.");
+  if (account.status === "PENDING") throw forbidden("Your account is waiting for manager approval.");
   const { role } = req.query;
   if (!isDemoRole(role)) throw invalidInput("Query parameter role must be supplier, buyer, lender-a or lender-b.");
   const expected = account.role === "SUPPLIER" ? "supplier" : account.role === "BUYER" ? "buyer" :
@@ -58,8 +58,8 @@ export function createApp(services: Services, options: AppOptions = {}): express
   });
 
   app.post("/auth/register", async (req, res) => {
-    const account = await registerAccount(prisma, req.body, res);
-    res.status(account.status === "PENDING" ? 202 : 201).json({ account, pendingApproval: account.status === "PENDING" });
+    const account = await registerAccount(prisma, req.body);
+    res.status(202).json({ account, pendingApproval: true });
   });
   const loginFailures = new Map<string, { count: number; resetAt: number }>();
   app.post("/auth/login", async (req, res) => {
@@ -110,6 +110,9 @@ export function createApp(services: Services, options: AppOptions = {}): express
   app.post("/management/managers", async (req, res) => {
     const actor = await requireAccount(prisma, req);
     res.status(201).json({ account: await createManager(prisma, actor, req.body) });
+  });
+  app.post("/management/accounts/approve-pending", async (req, res) => {
+    res.json(await approvePendingAccounts(prisma, await requireAccount(prisma, req)));
   });
   app.patch("/management/accounts/:id", async (req, res) => {
     const actor = await requireAccount(prisma, req);

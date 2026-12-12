@@ -3,27 +3,39 @@ import { useState } from 'react'
 import { Button } from '../components/ui/button'
 import { authApi } from '../lib/auth-api'
 import type { Account, AccountRole } from '../lib/auth-api'
-import { ManagementDashboard } from './management-dashboard'
+import { useLightTheme } from '../lib/use-light-theme'
 
 interface AuthPageProps {
-  initialAccount?: Account
+  /** A problem found before sign-in, such as the account service being unreachable. */
+  initialError?: string
   onSignedIn: (account: Account) => void
-  onSignedOut: () => void
 }
 
 type Mode = 'login' | 'register' | 'bootstrap'
 
-export function AuthPage({ initialAccount, onSignedIn, onSignedOut }: AuthPageProps) {
-  const [account, setAccount] = useState<Account | null>(initialAccount ?? null)
+const emptyForm = {
+  name: '', email: '', password: '', organization: '', role: 'SUPPLIER' as 'SUPPLIER' | 'BUYER' | 'LENDER',
+  bankName: '', bankBranch: '', bankAccount: '', token: '',
+}
+
+// The parent gives this page a new `key` after every sign-out, so nothing typed by a previous user survives.
+export function AuthPage({ initialError = '', onSignedIn }: AuthPageProps) {
+  useLightTheme()
   const [mode, setMode] = useState<Mode>('login')
   const [signupStep, setSignupStep] = useState(0)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(initialError)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [form, setForm] = useState({
-    name: '', email: '', password: '', organization: '', role: 'SUPPLIER' as 'SUPPLIER' | 'BUYER' | 'LENDER',
-    bankName: '', bankBranch: '', bankAccount: '', token: '',
-  })
+  const [form, setForm] = useState(emptyForm)
+
+  // Switching between sign in, sign up and admin setup starts clean: no old error, notice, password or setup token.
+  function switchMode(next: Mode, keep: { email?: string; notice?: string } = {}) {
+    setMode(next)
+    setSignupStep(0)
+    setError('')
+    setNotice(keep.notice ?? '')
+    setForm({ ...emptyForm, email: keep.email ?? '' })
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -37,21 +49,17 @@ export function AuthPage({ initialAccount, onSignedIn, onSignedOut }: AuthPagePr
     try {
       if (mode === 'login') {
         const result = await authApi.login(form.email, form.password)
-        setAccount(result.account)
         onSignedIn(result.account)
       } else if (mode === 'register') {
         const result = await authApi.register(form)
         if (result.pendingApproval) {
-          setNotice('Your supplier account is waiting for a manager to approve it. You can sign in after approval.')
-          setSignupStep(0)
-          setMode('login')
-        } else {
-          setAccount(result.account)
-          onSignedIn(result.account)
-        }
+          switchMode('login', {
+            email: form.email,
+            notice: `Your ${roleName(form.role)} account is waiting for a manager to approve it. You can sign in after approval.`,
+          })
+        } else onSignedIn(result.account)
       } else {
         const result = await authApi.bootstrapAdmin({ ...form, token: form.token })
-        setAccount(result.account)
         onSignedIn(result.account)
       }
     } catch (reason) {
@@ -60,21 +68,6 @@ export function AuthPage({ initialAccount, onSignedIn, onSignedOut }: AuthPagePr
       setBusy(false)
     }
   }
-
-  async function signOut() {
-    await authApi.logout().catch(() => undefined)
-    setAccount(null)
-    onSignedOut()
-  }
-
-  if (account && (account.role === 'ADMIN' || account.role === 'MANAGER')) {
-    return <ManagementDashboard account={account} onSignedOut={() => { setAccount(null); onSignedOut() }} />
-  }
-
-  if (account) return <main className="auth-page"><section className="auth-card">
-    <p className="eyebrow">Account status</p><h1>Account restricted</h1><p>{account.status === 'PENDING' ? 'Your supplier registration is waiting for manager approval. Invoice upload will be available after approval.' : 'Your account is suspended. Contact a manager for help.'}</p>
-    <Button onClick={() => void signOut()}>Sign out</Button>
-  </section></main>
 
   const isRegister = mode === 'register'
   const signupSteps = form.role === 'LENDER' ? 3 : 2
@@ -134,14 +127,34 @@ export function AuthPage({ initialAccount, onSignedIn, onSignedOut }: AuthPagePr
         <div className="auth-entry-actions">
           {mode === 'login' ? <>
             <div className="auth-create-row"><div><strong>New to Invoice Veil?</strong><span>Create a secure workspace for your organization.</span></div>
-              <Button variant="outline" onClick={() => { setSignupStep(0); setMode('register') }}><Building2 aria-hidden="true" /> Create account</Button></div>
-            <button className="auth-admin-link" onClick={() => setMode('bootstrap')}><ShieldCheck aria-hidden="true" /> First-time admin setup <ArrowRight aria-hidden="true" /></button>
-          </> : <button className="auth-back-link" onClick={() => { setSignupStep(0); setMode('login') }}><ArrowRight aria-hidden="true" /> Back to sign in</button>}
+              <Button variant="outline" onClick={() => switchMode('register')}><Building2 aria-hidden="true" /> Create account</Button></div>
+            <button className="auth-admin-link" onClick={() => switchMode('bootstrap')}><ShieldCheck aria-hidden="true" /> First-time admin setup <ArrowRight aria-hidden="true" /></button>
+          </> : <button className="auth-back-link" onClick={() => switchMode('login')}><ArrowRight aria-hidden="true" /> Back to sign in</button>}
         </div>
         <p className="auth-privacy-note"><LockKeyhole aria-hidden="true" /> Your organization data stays behind your sign-in.</p>
       </section>
     </div>
   </main>
+}
+
+const roleName = (role: string) => role[0] + role.slice(1).toLowerCase()
+
+/** Shown to a signed-in account that cannot use the workspace yet (waiting for approval) or any more (restricted). */
+export function AccountStatusPage({ account, onSignedOut }: { account: Account; onSignedOut: () => void }) {
+  useLightTheme()
+  const pending = account.status === 'PENDING'
+  async function signOut() {
+    await authApi.logout().catch(() => undefined)
+    onSignedOut()
+  }
+  return <main className="auth-page"><section className="auth-card">
+    <p className="eyebrow">Account status</p>
+    <h1>{pending ? 'Waiting for approval' : 'Account restricted'}</h1>
+    <p>{pending
+      ? 'A manager has to approve your registration before you can use Invoice Veil.'
+      : 'Your account is suspended. Contact a manager for help.'}</p>
+    <Button onClick={() => void signOut()}>Sign out</Button>
+  </section></main>
 }
 
 export function workspaceRole(account: Account): 'supplier' | 'buyer' | 'lender-a' | 'lender-b' | null {
