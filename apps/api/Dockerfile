@@ -19,13 +19,19 @@ WORKDIR /app
 # Dependencies first, so source edits do not reinstall them.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
+COPY packages/cardano-registry/package.json packages/cardano-registry/
+COPY packages/proof-verifier/package.json packages/proof-verifier/
 COPY packages/shared/package.json packages/shared/
 RUN pnpm install --frozen-lockfile --filter "api..."
 
 COPY packages/shared packages/shared
+COPY packages/cardano-registry packages/cardano-registry
+COPY packages/proof-verifier packages/proof-verifier
+COPY contracts/cardano/plutus.json contracts/cardano/plutus.json
 COPY apps/api apps/api
 # prisma.config.ts asks for DATABASE_URL, but generating the client never connects to it.
 RUN pnpm --filter @invoice-veil/shared build \
+ && pnpm --filter @invoice-veil/cardano-registry build \
  && DATABASE_URL=postgresql://build:build@localhost:5432/build pnpm --filter api db:generate \
  && pnpm --filter api build
 

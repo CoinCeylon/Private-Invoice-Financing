@@ -1,0 +1,24 @@
+# Do not send secrets or local build artifacts to Docker.
+.git
+.devcontainer
+.vscode
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.skey
+**/*.vkey
+**/*.pem
+**/*.key
+**/*mnemonic*
+**/*seed*phrase*
+**/.cardano-wallets
+**/managed
+**/node_modules
+**/*.tsbuildinfo
+apps/web
+services
+research
+docs
+apps/api/src/**/*.test.ts
+apps/api/src/testing/

@@ -31,6 +31,10 @@ services:
       CLOUD_DATABASE_URL: "${CLOUD_DATABASE_URL:-}"
       CLOUD_DATABASE_DIRECT_URL: "${CLOUD_DATABASE_DIRECT_URL:-}"
       EXTRACTION_URL: http://extraction:8000
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.8-flash}"
+      GEMINI_API_VERSION: "${GEMINI_API_VERSION:-v1beta}"
+      BANK_DETAILS_ENCRYPTION_KEY: "${BANK_DETAILS_ENCRYPTION_KEY:-}"
       PROOF_SERVER_URL: http://proof-server:6300
       VITE_PROOF_SERVER_URL: http://localhost:6300
     depends_on:

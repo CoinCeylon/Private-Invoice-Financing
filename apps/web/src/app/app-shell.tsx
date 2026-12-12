@@ -141,6 +141,7 @@ function AppShell({ role, account, onSignedOut }: AppShellProps) {
             <p className="eyebrow">Networks</p>
             <span><span className="network-node" aria-hidden="true" /> Cardano preprod</span>
             <span><span className="network-node" aria-hidden="true" /> Midnight</span>
+            <span><span className="network-node network-node--ai" aria-hidden="true" /> Gemini extraction</span>
           </div>
           <Button variant="ghost" className="theme-button" onClick={toggleTheme} aria-pressed={theme === 'dark'}>
             {theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}

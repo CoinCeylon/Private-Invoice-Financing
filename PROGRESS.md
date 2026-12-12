@@ -3,7 +3,7 @@
 Where the project stands right now. `TASKS.md` is the plan; this file is the state.
 **Update it at the end of every work session** (what changed, what is next, what is blocked).
 
-Last updated: **11 Dec 2026**
+Last updated: **12 Dec 2026**
 
 ## P3 Phase 7.2 — pledge/default harness implemented; live acceptance pending
 
@@ -77,6 +77,8 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 - `Invoice-List-Slice-Nadil` (local and remote): older slice of the invoice list work; check whether it is already in `main` before deleting.
 
 ## Log
+
+- **12 Dec**: Docker Compose app profile (`docker compose --profile app up --build -d`) built and started all five services. Fixed the extraction image's incompatible `pdfplumber`/`pypdfium2` pins and API Docker build inputs. Postgres/API/extraction report healthy; API health returns database connected with fake chain mode; web returns HTTP 200; proof-server TCP port 6300 is reachable; Prisma reports all migrations applied. The configured `CLOUD_DATABASE_URL` takes precedence over local Postgres for API access; startup reported no pending migrations. Compose default without `--profile app` omits API and web.
 
 - **11 Dec**: Reworked the non-scrolling auth layout to match the supplied split-card reference: compact login/signup form on the left, a custom Invoice Veil landscape illustration on the right, and reduced vertical spacing so the bottom controls remain visible. Signup remains in short steps. Port 5173 serves the new design and SVG; frontend TypeScript check passed.
 
