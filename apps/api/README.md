@@ -17,9 +17,9 @@ pnpm --filter api typecheck     # sources and tests
 ```
 
 There is no demo seed. Register supplier, buyer, or lender accounts from the web login page. Supplier accounts
-start pending and require manager approval before invoice upload. Buyers and lenders are active on registration.
-Only the software owner can create managers, and managers can approve suppliers or restrict supplier, buyer, and
-lender accounts.
+start pending (`202`, no session) and cannot sign in until a manager or admin approves them. This applies to
+suppliers, buyers and lenders alike. Only the software owner can create managers, and managers can approve, reject,
+restrict or restore supplier, buyer, and lender accounts.
 
 The API loads `apps/api/.env` first and uses the repository root `.env` for values that are missing or blank. Restart the API after changing either file.
 
@@ -60,7 +60,8 @@ Errors are `{ "error": "<sentence>", "code": "..." }`.
 | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | email/password session management |
 | `POST /auth/bootstrap-admin` | one-time owner setup, gated by `ADMIN_BOOTSTRAP_TOKEN` |
 | `GET /organizations/buyers` | active buyer organizations available to an approved supplier |
-| `GET /management/accounts`, `PATCH /management/accounts/:id` | manager/admin account approval and restriction |
+| `GET /management/accounts`, `PATCH /management/accounts/:id` | manager/admin account approval, rejection and restriction (a pending account can only become `ACTIVE` or `SUSPENDED`) |
+| `POST /management/accounts/approve-pending` | manager/admin: approve every waiting supplier, buyer and lender → `{ approved }` |
 | `GET /management/summary` | manager/admin application totals, financial workflow counts, and recent invoice activity |
 | `POST /management/managers` | admin-only manager creation |
 

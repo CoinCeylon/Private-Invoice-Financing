@@ -68,6 +68,7 @@ export const authApi = {
   setStatus: (id: string, status: 'ACTIVE' | 'SUSPENDED') => request<{ account: Account }>(`/management/accounts/${encodeURIComponent(id)}`, {
     method: 'PATCH', body: JSON.stringify({ status }),
   }),
+  approvePending: () => request<{ approved: number }>('/management/accounts/approve-pending', { method: 'POST' }),
   createManager: (details: { name: string; email: string; password: string }) => request<{ account: Account }>('/management/managers', {
     method: 'POST', body: JSON.stringify(details),
   }),
