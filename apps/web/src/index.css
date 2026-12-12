@@ -1607,3 +1607,20 @@ body:has(.auth-page--entry) { overflow-x: hidden; overflow-y: auto; }
     transition-duration: 1ms !important;
   }
 }
+
+/* Management dashboard: tabs, approvals, status pills */
+.management-tabs { display: flex; gap: 0.35rem; margin-bottom: 1.2rem; overflow-x: auto; border-bottom: 1px solid #dce5db; }
+.management-tabs button { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.7rem 1rem; border: 0; border-bottom: 2px solid transparent; background: none; color: #4d625b; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.management-tabs button[aria-current='page'] { border-bottom-color: #2d8a6b; color: #173c32; }
+.management-badge { min-width: 1.3rem; padding: 0.05rem 0.4rem; border-radius: 999px; background: #c2410c; color: #fff; font-size: 0.68rem; text-align: center; }
+.management-callout { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-color: #e6c58f; background: #fff8ea; }
+.management-callout > div { display: grid; gap: 0.25rem; }
+.management-callout span { color: #6b5a3a; font-size: 0.8rem; }
+.management-filter { display: inline-flex; align-items: center; gap: 0.5rem; color: #4d625b; font-size: 0.8rem; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.account-actions .button { display: inline-flex; align-items: center; gap: 0.35rem; }
+.account-actions .button svg { width: 0.85rem; height: 0.85rem; }
+.status-pill { padding: 0.08rem 0.5rem; border-radius: 999px; font-size: 0.7rem; font-weight: 600; }
+.status-pill--active { background: #e1f1e6; color: #226a55; }
+.status-pill--pending { background: #fdecc8; color: #8a5a00; }
+.status-pill--suspended { background: #f8dcd7; color: #9b2c1c; }

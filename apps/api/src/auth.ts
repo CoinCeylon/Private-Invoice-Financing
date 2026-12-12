@@ -126,7 +126,7 @@ async function newSession(prisma: PrismaClient, account: UserAccount, res: Respo
   setCookie(res, token);
 }
 
-export async function registerAccount(prisma: PrismaClient, body: unknown, res: Response) {
+export async function registerAccount(prisma: PrismaClient, body: unknown) {
   if (!body || typeof body !== "object") throw invalidInput("Enter your account details.");
   const value = body as Record<string, unknown>;
   const name = text(value.name, 120);
@@ -154,10 +154,10 @@ export async function registerAccount(prisma: PrismaClient, body: unknown, res: 
       } });
       return tx.userAccount.create({ data: {
         email: emailAddress, displayName: name, passwordHash: hashedPassword, role,
-        status: role === "SUPPLIER" ? "PENDING" : "ACTIVE", organizationId: organization.id,
+        status: "PENDING", organizationId: organization.id,
       }, include: { organization: true } });
     }, { maxWait: 10_000, timeout: 15_000 });
-    if (account.status === "ACTIVE") await newSession(prisma, account, res);
+    // Every organization account waits for a manager's approval, so there is no session yet.
     return publicAccount(account);
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
@@ -175,7 +175,7 @@ export async function login(prisma: PrismaClient, body: unknown, res: Response) 
   const account = emailAddress ? await prisma.userAccount.findUnique({ where: { email: emailAddress }, include: { organization: true } }) : null;
   if (!account || !(await passwordMatches(pass, account.passwordHash))) throw forbidden("Email or password is incorrect.");
   if (account.status === "SUSPENDED") throw forbidden("This account has been suspended. Contact a manager.");
-  if (account.status === "PENDING") throw forbidden("Your supplier account is waiting for manager approval.");
+  if (account.status === "PENDING") throw forbidden("Your account is waiting for manager approval. You can sign in once it is approved.");
   await newSession(prisma, account, res);
   return publicAccount(account);
 }
@@ -229,7 +229,7 @@ export async function managementSummary(prisma: PrismaClient, actor: AccountWith
     prisma.offer.count(),
     prisma.document.count(),
     prisma.invoice.findMany({
-      where: { status: { not: "CANCELLED" } }, take: 5, orderBy: { createdAt: "desc" },
+      take: 10, orderBy: { createdAt: "desc" },
       select: {
         id: true, reference: true, status: true, currency: true, amountMinor: true, createdAt: true,
         supplier: { select: { name: true } }, buyer: { select: { name: true } },
@@ -280,11 +280,20 @@ export async function setAccountStatus(prisma: PrismaClient, actor: AccountWithO
   if (actor.role === "ADMIN") requireThat(target.role !== "ADMIN" || target.id !== actor.id,
     () => forbidden("You cannot change your own administrator account."));
   if (actor.role === "ADMIN") requireThat(target.role !== "ADMIN", () => forbidden("Admin accounts cannot be restricted here."));
-  if (target.role === "SUPPLIER" && target.status === "PENDING") requireThat(status === "ACTIVE" || status === "SUSPENDED",
-    () => invalidInput("A supplier must be approved or suspended."));
+  if (target.status === "PENDING") requireThat(status === "ACTIVE" || status === "SUSPENDED",
+    () => invalidInput("A pending account must be approved or rejected."));
   const updated = await prisma.userAccount.update({ where: { id }, data: { status }, include: { organization: true } });
   if (status !== "ACTIVE") await prisma.authSession.deleteMany({ where: { userId: id } });
   return publicAccount(updated);
+}
+
+/** Approves every organization account that is still waiting. Managers and admins are never pending. */
+export async function approvePendingAccounts(prisma: PrismaClient, actor: AccountWithOrganization) {
+  requireThat(actor.role === "ADMIN" || actor.role === "MANAGER", () => forbidden("Managers or admins only."));
+  const result = await prisma.userAccount.updateMany({
+    where: { status: "PENDING", role: { in: ["SUPPLIER", "BUYER", "LENDER"] } }, data: { status: "ACTIVE" },
+  });
+  return { approved: result.count };
 }
 
 export async function createManager(prisma: PrismaClient, actor: AccountWithOrganization, body: unknown) {
