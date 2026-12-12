@@ -27,7 +27,8 @@ from . import __version__
 from .checks import check_invoice
 from .invoice import parse_invoice
 from .schemas import (
-    CheckRequest, CheckResult, DocumentInfo, InvoiceExtraction, PaymentInstruction, SlipExtraction,
+    CheckRequest, CheckResult, DocumentInfo, ExtractedField, ExtractedLineItem, InvoiceExtraction,
+    PaymentInstruction, SlipExtraction,
 )
 from .slip import match_slip, parse_slip
 from .text import DocumentText, UnsupportedDocument, read_document

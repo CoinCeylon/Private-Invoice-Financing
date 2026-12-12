@@ -20,5 +20,6 @@ apps/web
 services
 research
 docs
+apps/api/src/generated
 apps/api/src/**/*.test.ts
 apps/api/src/testing/
