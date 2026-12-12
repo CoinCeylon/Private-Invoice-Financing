@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useLocation, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import {
   FileText,
@@ -18,7 +19,8 @@ import { connectWallet, formatAda, installedWallets } from '../lib/wallet'
 import type { InstalledWallet } from '../lib/wallet'
 import { participants } from '../lib/roles'
 import type { Role } from '../lib/roles'
-import { AuthPage, accountRoleLabel, workspaceRole } from './auth-page'
+import { AccountStatusPage, AuthPage, accountRoleLabel, workspaceRole } from './auth-page'
+import { ManagementDashboard } from './management-dashboard'
 import { authApi } from '../lib/auth-api'
 import type { Account } from '../lib/auth-api'
 
@@ -191,7 +193,10 @@ export function WorkspaceRoute() {
   const [account, setAccount] = useState<Account | null>(null)
   const [checked, setChecked] = useState(false)
   const [authError, setAuthError] = useState('')
+  // Bumped on every sign-out so the sign-in page starts from an empty form.
+  const [session, setSession] = useState(0)
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const pathname = useLocation({ select: (location) => location.pathname })
   const { invoiceId } = useParams({ strict: false })
 
@@ -205,12 +210,27 @@ export function WorkspaceRoute() {
     return () => { active = false }
   }, [])
 
+  // Cached invoices belong to the previous user, so they are dropped when the signed-in account changes.
+  function signedIn(next: Account) {
+    queryClient.clear()
+    setAuthError('')
+    setAccount(next)
+  }
+
+  function signedOut() {
+    queryClient.clear()
+    setAccount(null)
+    setAuthError('')
+    setSession((current) => current + 1)
+    void navigate({ to: '/', search: {}, replace: true })
+  }
+
   if (!checked) return <main className="auth-page"><p>Checking your account…</p></main>
-  if (!account) return <AuthPage onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
-  if (account.status === 'PENDING') return <AuthPage initialAccount={account} onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
-  if (account.role === 'ADMIN' || account.role === 'MANAGER') return <AuthPage initialAccount={account} onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
+  if (!account) return <AuthPage key={session} initialError={authError} onSignedIn={signedIn} />
+  if (account.status !== 'ACTIVE') return <AccountStatusPage account={account} onSignedOut={signedOut} />
+  if (account.role === 'ADMIN' || account.role === 'MANAGER') return <ManagementDashboard account={account} onSignedOut={signedOut} />
   const workspace = workspaceRole(account)
-  if (!workspace) return <AuthPage initialAccount={account} onSignedIn={setAccount} onSignedOut={() => setAccount(null)} />
+  if (!workspace) return <AccountStatusPage account={account} onSignedOut={signedOut} />
   const currentRole = role === workspace ? role : workspace
   if (currentRole !== role) {
     const search = { role: workspace }
@@ -221,6 +241,5 @@ export function WorkspaceRoute() {
       void navigate({ to, search })
     }
   }
-  return authError ? <main className="auth-page"><p role="alert">{authError}</p><AuthPage onSignedIn={setAccount} onSignedOut={() => setAccount(null)} /></main>
-    : <AppShell role={workspace} account={account} onSignedOut={() => setAccount(null)} />
+  return <AppShell role={workspace} account={account} onSignedOut={signedOut} />
 }
