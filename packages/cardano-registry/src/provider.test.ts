@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RegistryError } from "@invoice-veil/shared";
 import {
-  DEMETER_PREPROD_URL, blockfrostProvider, demeterProvider, providerFromEnvironment,
+  DEMETER_PREPROD_URL, MAX_ADDRESS_UTXO_PAGES, blockfrostProvider, demeterProvider, providerFromEnvironment,
 } from "./provider.js";
 
 function withFetch(handler: typeof fetch) {
@@ -105,6 +105,22 @@ test("Blockfrost address history is anchored, paginated and deduplicated", async
     assert.equal(history[100].txIndex, 100);
     assert.ok(urls.every(url => new URL(url).searchParams.get("to") === "999"));
     assert.equal(urls.length, 2);
+  } finally { restore(); }
+});
+
+test("Blockfrost stops reading a flooded wallet address after a bounded number of UTxO pages", async () => {
+  const output = (index: number) => ({ tx_hash: index.toString(16).padStart(64, "0"), output_index: 0,
+    address: "addr_test1fixture", amount: [{ unit: "lovelace", quantity: "1000000" }],
+    inline_datum: null, data_hash: null, reference_script_hash: null });
+  let pages = 0;
+  const restore = withFetch(async () => {
+    pages += 1;
+    return Response.json(Array.from({ length: 100 }, (_, index) => output(pages * 100 + index)));
+  });
+  try {
+    await assert.rejects(blockfrostProvider("fixture").fetchAddressUTxOs("addr_test1fixture"),
+      (error: unknown) => error instanceof RegistryError && error.code === "provider-unavailable" && /Consolidate the wallet/.test(error.message));
+    assert.equal(pages, MAX_ADDRESS_UTXO_PAGES);
   } finally { restore(); }
 });
 

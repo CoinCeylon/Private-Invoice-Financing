@@ -2,7 +2,8 @@ import "./src/env.js";
 import { defineConfig, env } from "prisma/config";
 
 function migrationDatabaseUrl(): string {
-  const direct = process.env.CLOUD_DATABASE_DIRECT_URL?.trim();
+  // See src/env.ts: with IGNORE_CLOUD_DATABASE_URL=1 the given DATABASE_URL is used as is.
+  const direct = process.env.IGNORE_CLOUD_DATABASE_URL === "1" ? "" : process.env.CLOUD_DATABASE_DIRECT_URL?.trim();
   if (direct) return direct;
   const connection = env("DATABASE_URL");
   const url = new URL(connection);

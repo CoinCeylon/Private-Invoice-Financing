@@ -55,8 +55,8 @@ function invoice(overrides: Partial<InvoiceState> = {}): InvoiceState {
 const context: ViewContext = { trackRecords: new Map(), verifiedProofs: new Set(), openedCommitments: new Set() };
 
 const offers: InvoiceState["offers"] = [
-  { id: "offer-a", lender: "lender-a", advanceBps: 7500, feeBps: 250, recourseBps: 5000 },
-  { id: "offer-b", lender: "lender-b", advanceBps: 7000, feeBps: 300, recourseBps: 5000 },
+  { id: "offer-a", lender: "lender-a", lenderName: "Lender A", advanceBps: 7500, feeBps: 250, recourseBps: 5000 },
+  { id: "offer-b", lender: "lender-b", lenderName: "Lender B", advanceBps: 7000, feeBps: 300, recourseBps: 5000 },
 ];
 
 const selected = invoice({
@@ -134,10 +134,10 @@ describe("details", () => {
   it("gives each lender its own offer only, and financing only to the selected lender", () => {
     const a = project("lender-a", selected, { ...context, openedCommitments: new Set([selected.id]) }) as LenderInvoice;
     const b = project("lender-b", selected, context) as LenderInvoice;
-    assert.deepEqual(a.ownOffer, { lender: "lender-a", advanceBps: 7500, feeBps: 250, recourseBps: 5000 });
+    assert.deepEqual(a.ownOffer, { lender: "lender-a", lenderName: "Lender A", advanceBps: 7500, feeBps: 250, recourseBps: 5000 });
     assert.equal(a.financing?.commitmentVerified, true);
     assert.equal(a.dueDate, "2027-01-08");
-    assert.deepEqual(b.ownOffer, { lender: "lender-b", advanceBps: 7000, feeBps: 300, recourseBps: 5000 });
+    assert.deepEqual(b.ownOffer, { lender: "lender-b", lenderName: "Lender B", advanceBps: 7000, feeBps: 300, recourseBps: 5000 });
     assert.equal(b.financing, null);
     assert.equal(b.dueDate, null);
     assert.equal(b.canQuote, false);

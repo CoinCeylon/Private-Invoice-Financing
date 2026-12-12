@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import type { ReactNode } from 'react'
 import type { InvoiceActions } from '../features/invoice/queries'
 
 type Testing = typeof import('@testing-library/react/pure')
@@ -26,9 +27,17 @@ export async function withDom(test: (testing: Testing) => Promise<void>): Promis
   for (const name of ['HTMLElement', 'Element', 'Node'] as const) vi.stubGlobal(name, window[name])
   try {
     const testing = await import('@testing-library/react/pure')
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+    const { createElement } = await import('react')
+    // Components use React Query (for example to refresh an invoice), as inside the app's provider.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children)
+    const render = ((ui: Parameters<Testing['render']>[0], options?: Parameters<Testing['render']>[1]) =>
+      testing.render(ui, { wrapper, ...options })) as Testing['render']
     try {
-      await test(testing)
+      await test({ ...testing, render })
     } finally {
+      client.clear()
       testing.cleanup()
       // Let React's scheduler finish its last tick while the window still exists.
       await new Promise((resolve) => setTimeout(resolve, 20))

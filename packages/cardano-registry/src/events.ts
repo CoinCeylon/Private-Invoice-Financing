@@ -7,7 +7,7 @@ import type { RegistryDatum } from "./encoding.js";
 import type { AddressTransaction, RegistryProvider, TransactionRedeemer } from "./provider.js";
 import { authenticateRecord, toRegistryEntry, utxoRef } from "./queries.js";
 
-type ReconstructedEvent = { event: RegistryEvent; outputIndex: number; inputRef?: string };
+export type ReconstructedEvent = { event: RegistryEvent; outputIndex: number; inputRef?: string };
 
 function fail(message: string): never {
   throw new RegistryError("submit-failed", message);
@@ -163,8 +163,15 @@ async function boundedMap<T, R>(values: T[], concurrency: number, run: (value: T
   return results;
 }
 
+/**
+ * Reconstructed transactions, by hash. A confirmed transaction's registry events never change, so repeated scans
+ * reuse them instead of fetching its details again; an entry is used only while the history row still shows the
+ * same block position (a rolled-back and re-included transaction is reconstructed again).
+ */
+export type ReconstructionCache = Map<string, { blockHeight: number; txIndex: number; events: ReconstructedEvent[] }>;
+
 export async function listRegistryEvents(
-  script: RegistryScript, rawProvider: RegistryProvider, afterSlot = -1,
+  script: RegistryScript, rawProvider: RegistryProvider, afterSlot = -1, cache: ReconstructionCache = new Map(),
 ): Promise<RegistryEvent[]> {
   if (!Number.isSafeInteger(afterSlot) || afterSlot < -1) {
     throw new RegistryError("submit-failed", "Event cursor must be an absolute slot or -1.");
@@ -173,21 +180,40 @@ export async function listRegistryEvents(
   try {
     const anchor = await provider.latest();
     const history = await provider.history(script.address, anchor.height);
-    const batches = await boundedMap(history, 4, row => reconstruct(script, provider, row));
+    const batches = await boundedMap(history, 4, async row => {
+      const cached = cache.get(row.txHash);
+      if (cached && cached.blockHeight === row.blockHeight && cached.txIndex === row.txIndex) return cached.events;
+      const events = await reconstruct(script, provider, row);
+      cache.set(row.txHash, { blockHeight: row.blockHeight, txIndex: row.txIndex, events });
+      return events;
+    });
     const positions = new Map(history.map(row => [row.txHash, row]));
     const ordered = batches.flat().sort((a, b) => {
       const ah = positions.get(a.event.txId)!;
       const bh = positions.get(b.event.txId)!;
       return ah.blockHeight - bh.blockHeight || ah.txIndex - bh.txIndex || a.outputIndex - b.outputIndex;
     });
-    const identities = new Set<string>();
-    const liveOutputs = new Set<string>();
-    for (const { event, inputRef } of ordered) {
+    // A valid transaction can batch two entries with the same transition (the validator checks each key on its
+    // own), so its events collide under the frozen (txId, kind) identity. Such a batch is never the platform's
+    // (every entry in it is signed by its own parties), so its events, and every later event descending from
+    // its outputs, are left out instead of failing the whole scan for every invoice.
+    const counts = new Map<string, number>();
+    for (const { event } of ordered) {
       const identity = `${event.txId}:${event.kind}`;
-      if (identities.has(identity)) {
-        fail("External registry batch collides under the frozen (txId, kind) event identity.");
+      counts.set(identity, (counts.get(identity) ?? 0) + 1);
+    }
+    const collided = new Set(ordered
+      .filter(({ event }) => (counts.get(`${event.txId}:${event.kind}`) ?? 0) > 1)
+      .map(({ event }) => event.txId));
+    const excludedOutputs = new Set<string>();
+    const excluded = new Set<ReconstructedEvent>();
+    const liveOutputs = new Set<string>();
+    for (const item of ordered) {
+      const { event, inputRef } = item;
+      if (collided.has(event.txId) || (inputRef && excludedOutputs.has(inputRef))) {
+        excluded.add(item);
+        excludedOutputs.add(event.entry.utxoRef);
       }
-      identities.add(identity);
       if (inputRef) {
         if (!liveOutputs.delete(inputRef)) {
           fail("Registry history contains a missing or already-spent predecessor reference.");
@@ -198,7 +224,7 @@ export async function listRegistryEvents(
       }
       liveOutputs.add(event.entry.utxoRef);
     }
-    return ordered.map(item => item.event).filter(event => event.slot > afterSlot);
+    return ordered.filter(item => !excluded.has(item)).map(item => item.event).filter(event => event.slot > afterSlot);
   } catch (error) {
     if (error instanceof RegistryError) throw error;
     throw new RegistryError("provider-unavailable", "Registry history is unavailable or incomplete.");

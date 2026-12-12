@@ -72,7 +72,8 @@ model Organization {
   invoicesAsBuyer    Invoice[]       @relation("BuyerInvoices")
   documents          Document[]
   offers             Offer[]
-  purchaseOrders     PurchaseOrder[]
+  purchaseOrders     PurchaseOrder[] @relation("BuyerPurchaseOrders")
+  purchaseOrdersAsSupplier PurchaseOrder[] @relation("SupplierPurchaseOrders")
   paymentsSent       Payment[]       @relation("PaymentsFrom")
   paymentsReceived   Payment[]       @relation("PaymentsTo")
 
@@ -278,6 +279,9 @@ model Offer {
 model PurchaseOrder {
   id          String   @id @default(uuid())
   buyerId     String   @map("buyer_id")
+  /// The supplier the order was placed with. Only that supplier's invoices are matched to it; an order without
+  /// a supplier is never matched, so one supplier cannot read another supplier's orders and receipts.
+  supplierId  String?  @map("supplier_id")
   reference   String
   amountMinor BigInt   @map("amount_minor")
   currency    String   @db.Char(3)
@@ -287,12 +291,14 @@ model PurchaseOrder {
   documentId  String?  @unique @map("document_id")
   createdAt   DateTime @default(now()) @map("created_at")
 
-  buyer            Organization      @relation(fields: [buyerId], references: [id])
+  buyer            Organization      @relation("BuyerPurchaseOrders", fields: [buyerId], references: [id])
+  supplier         Organization?     @relation("SupplierPurchaseOrders", fields: [supplierId], references: [id])
   document         Document?         @relation(fields: [documentId], references: [id])
   invoices         Invoice[]
   deliveryReceipts DeliveryReceipt[]
 
   @@unique([buyerId, reference])
+  @@index([supplierId])
   @@map("purchase_orders")
 }
 

@@ -49,7 +49,20 @@ export function authenticateRecord(script: RegistryScript, utxo: UTxO): Authenti
   return { utxo, datum };
 }
 
-export function uniqueRecord(script: RegistryScript, outputs: UTxO[], invoiceKey: string): AuthenticatedRecord | null {
+/** The supplier and buyer keys whose entries a deployment treats as its own. */
+export interface TrustedParties {
+  supplier: string;
+  buyer: string;
+}
+
+/**
+ * The one authenticated record for `invoiceKey`. With `trusted`, records naming other supplier or buyer keys are
+ * ignored: the mint policy lets anyone register any key, so a foreign duplicate must not make the lookup fail
+ * (or be returned as this deployment's entry). Two records with the trusted parties still fail closed.
+ */
+export function uniqueRecord(
+  script: RegistryScript, outputs: UTxO[], invoiceKey: string, trusted?: TrustedParties,
+): AuthenticatedRecord | null {
   const unit = script.policyId + invoiceKey;
   const records = new Map<string, AuthenticatedRecord>();
   for (const utxo of outputs) {
@@ -59,6 +72,7 @@ export function uniqueRecord(script: RegistryScript, outputs: UTxO[], invoiceKey
     if (!record || record.datum.invoiceKey !== invoiceKey) {
       throw new RegistryError("submit-failed", "Registry token and datum invoice key differ.");
     }
+    if (trusted && (record.datum.supplier !== trusted.supplier || record.datum.buyer !== trusted.buyer)) continue;
     const reference = utxoRef(utxo);
     const previous = records.get(reference);
     if (previous && valueFingerprint(previous.utxo) !== valueFingerprint(utxo)) {

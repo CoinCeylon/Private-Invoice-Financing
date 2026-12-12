@@ -38,12 +38,67 @@ function param(req: Request, name: string): string {
 export interface AppOptions {
   /** Enables the `POST /extract/invoice` pass-through to the extraction service. */
   extractionUrl?: string;
+  /**
+   * Express "trust proxy" setting, so `req.ip` is the real client behind the web proxy (Caddy).
+   * Set it only when the API is reachable through that proxy alone (`TRUST_PROXY=1` in Compose).
+   */
+  trustProxy?: boolean | number | string;
+}
+
+/** Parses `TRUST_PROXY`: a hop count, `true`/`false`, or an Express address list such as `loopback`. */
+export function parseTrustProxy(value: string | undefined): boolean | number | string | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d+$/.test(text)) return Number(text);
+  if (text === "true" || text === "false") return text === "true";
+  return text;
+}
+
+interface AttemptWindow { count: number; resetAt: number }
+
+/**
+ * Counts attempts per key in a fixed window. An attempt is reserved before the slow check runs,
+ * so concurrent requests cannot all pass the limit before any of them is counted.
+ */
+export function attemptLimiter(maxAttempts: number, windowMs: number) {
+  const windows = new Map<string, AttemptWindow>();
+  return {
+    reserve(keys: string[], now = Date.now()): boolean {
+      for (const [key, window] of windows) if (window.resetAt <= now) windows.delete(key);
+      if (keys.some(key => (windows.get(key)?.count ?? 0) >= maxAttempts)) return false;
+      for (const key of keys) {
+        const window = windows.get(key) ?? { count: 0, resetAt: now + windowMs };
+        window.count += 1;
+        windows.set(key, window);
+      }
+      return true;
+    },
+    release(keys: string[]): void {
+      for (const key of keys) {
+        const window = windows.get(key);
+        if (window && --window.count <= 0) windows.delete(key);
+      }
+    },
+    clear(keys: string[]): void {
+      for (const key of keys) windows.delete(key);
+    },
+  };
+}
+
+function clientKey(req: Request): string {
+  return `ip:${req.ip ?? "unknown-client"}`;
+}
+
+function emailKey(body: unknown): string | null {
+  const email = (body as { email?: unknown } | undefined)?.email;
+  return typeof email === "string" && email.trim() ? `email:${email.trim().toLowerCase()}` : null;
 }
 
 export function createApp(services: Services, options: AppOptions = {}): express.Express {
   const { prisma } = services;
   const app = express();
   app.disable("x-powered-by");
+  if (options.trustProxy !== undefined) app.set("trust proxy", options.trustProxy);
   app.use(express.json());
 
   app.get("/health", async (_req, res) => {
@@ -78,29 +133,31 @@ export function createApp(services: Services, options: AppOptions = {}): express
     });
   });
 
+  // Every registration attempt counts, successful or not: each one costs a password hash.
+  const registrations = attemptLimiter(20, 60 * 60_000);
   app.post("/auth/register", async (req, res) => {
+    if (!registrations.reserve([clientKey(req)])) {
+      res.status(429).json({ error: "Too many sign-up attempts. Try again later.", code: "forbidden" });
+      return;
+    }
+    // Every new account waits for manager approval and gets no session until then.
     const account = await registerAccount(prisma, req.body);
     res.status(202).json({ account, pendingApproval: true });
   });
-  const loginFailures = new Map<string, { count: number; resetAt: number }>();
+  // Failed sign-ins are limited per client and per account. The attempt is reserved before the
+  // password check and released only when it succeeds.
+  const loginAttempts = attemptLimiter(10, 15 * 60_000);
   app.post("/auth/login", async (req, res) => {
-    const now = Date.now();
-    const key = req.ip ?? "unknown-client";
-    const previous = loginFailures.get(key);
-    if (previous && previous.resetAt > now && previous.count >= 10) {
+    const email = emailKey(req.body);
+    const keys = email ? [clientKey(req), email] : [clientKey(req)];
+    if (!loginAttempts.reserve(keys)) {
       res.status(429).json({ error: "Too many sign-in attempts. Try again in 15 minutes.", code: "forbidden" });
       return;
     }
-    try {
-      const account = await login(prisma, req.body, res);
-      loginFailures.delete(key);
-      res.json({ account });
-    } catch (error) {
-      const current = previous && previous.resetAt > now ? previous : { count: 0, resetAt: now + 15 * 60_000 };
-      loginFailures.set(key, { count: current.count + 1, resetAt: current.resetAt });
-      for (const [client, limit] of loginFailures) if (limit.resetAt <= now) loginFailures.delete(client);
-      throw error;
-    }
+    const account = await login(prisma, req.body, res);
+    loginAttempts.release(keys);
+    if (email) loginAttempts.clear([email]);
+    res.json({ account });
   });
   app.post("/auth/logout", async (req, res) => { await logout(prisma, req, res); res.status(204).end(); });
   app.post("/auth/bootstrap-admin", async (req, res) => {
@@ -156,10 +213,19 @@ export function createApp(services: Services, options: AppOptions = {}): express
   app.get(routes.ledgerSnapshot, async (req, res) => {
     const role = await roleOf(prisma, req);
     const account = await requireAccount(prisma, req);
-    const registered = await listInvoices(prisma, role, { invoiceKey: { not: null } }, account.organizationId ?? undefined);
-    const latest = registered.sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())[0];
-    if (!latest) throw notFound("No registered invoice to show yet.");
-    res.json(ledgerSnapshot(role, latest, await viewContext(services, role, [latest]), account.organizationId ?? undefined));
+    const organizationId = account.organizationId ?? undefined;
+    const registered = await listInvoices(prisma, role, { invoiceKey: { not: null } }, organizationId);
+    registered.sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
+    // The snapshot always states a proven minimum, so it shows the latest invoice whose minimum this role can
+    // rely on: a lender only one whose Midnight proof verifies against its Cardano entry (bounded chain reads).
+    for (const invoice of registered.slice(0, 10)) {
+      const context = await viewContext(services, role, [invoice]);
+      if (summarize(role, invoice, context, organizationId).provenMinimum) {
+        res.json(ledgerSnapshot(role, invoice, context, organizationId));
+        return;
+      }
+    }
+    throw notFound("No registered invoice to show yet.");
   });
 
   app.get(routes.invoices, async (req, res) => {
@@ -187,7 +253,7 @@ export function createApp(services: Services, options: AppOptions = {}): express
     const account = await requireAccount(prisma, req);
     const invoice = await loadInvoice(prisma, param(req, "id"));
     if (!invoice || !canView(role, invoice, account.organizationId ?? undefined)) throw notFound();
-    res.json(project(role, invoice, await viewContext(services, role, [invoice], { openings: true }), account.organizationId ?? undefined));
+    res.json(project(role, invoice, await viewContext(services, role, [invoice], { openings: true, organizationId: account.organizationId ?? undefined }), account.organizationId ?? undefined));
   });
 
   app.delete("/invoices/:id", async (req, res) => {

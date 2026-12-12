@@ -53,6 +53,24 @@ function body(tx: { cbor: string }) {
   return cst.deserializeTx(tx.cbor).body().toCore();
 }
 
+test("dust sent to a wallet does not reach coin selection or evaluation", async () => {
+  const dust = Array.from({ length: 400 }, (_, index) =>
+    utxo(index.toString(16).padStart(64, "9"), 0, buyerAddress, [{ unit: "lovelace", quantity: "1000000" }]));
+  let evaluatedInputs = 0;
+  const flooded: RegistryProvider = {
+    ...provider(undefined, async (cbor, inputs) => {
+      evaluatedInputs = inputs.length;
+      return new cst.OfflineEvaluatorScalus(offlineFetcher, "preprod").evaluateTx(cbor, inputs);
+    }),
+    async fetchAddressUTxOs(address) {
+      return address === script.address ? [] : [...dust, ...funds].filter(f => f.output.address === address);
+    },
+  };
+  const tx = await createRegistry(script, flooded).register({ invoiceKey, commitment, supplier, buyer });
+  assert.ok(evaluatedInputs > 0 && evaluatedInputs <= 105, `evaluated ${evaluatedInputs} candidate inputs`);
+  assert.deepEqual(tx.requiredSigners, [buyer], "the registration still builds");
+});
+
 test("constructs and evaluates a balanced Mesh registration", async () => {
   const tx = await createRegistry(script, provider()).register({ invoiceKey, commitment, supplier, buyer });
   const decoded = body(tx);
@@ -330,6 +348,33 @@ test("getEntry fails closed for malformed, ambiguous and unavailable current sta
   await assert.rejects(createRegistry(script, ambiguous).getEntry(invoiceKey), { code: "submit-failed" });
   const unavailableProvider = { ...provider(), fetchAddressUTxOs: async (): Promise<UTxO[]> => { throw new Error("offline"); } };
   await assert.rejects(createRegistry(script, unavailableProvider).getEntry(invoiceKey), { code: "provider-unavailable" });
+});
+
+test("with trusted parties, lookups ignore entries other parties registered for the same key", async () => {
+  const outsider = "dd".repeat(28);
+  const ours = record();
+  const foreign = utxo("14".repeat(32), 0, script.address, [
+    { unit: "lovelace", quantity: "3000000" }, { unit: script.policyId + invoiceKey, quantity: "1" },
+  ], encodeDatum({ invoiceKey, commitment: "33".repeat(32), supplier: outsider, buyer: outsider, lender: null, state: "Available", version: 0 }));
+  const both = { ...provider(ours), fetchAddressUTxOs: async (address: string) =>
+    address === script.address ? [foreign, ours] : funds.filter(f => f.output.address === address) };
+  const onlyForeign = { ...provider(), fetchAddressUTxOs: async (address: string) =>
+    address === script.address ? [foreign] : funds.filter(f => f.output.address === address) };
+  const trusted = { trustedParties: { supplier, buyer } };
+
+  // Without trusted parties the outsider's duplicate makes every lookup fail (the audit's denial of service).
+  await assert.rejects(createRegistry(script, both).getEntry(invoiceKey), { code: "submit-failed" });
+  const entry = await createRegistry(script, both, trusted).getEntry(invoiceKey);
+  assert.equal(entry?.commitment, commitment, "the deployment's own entry, not the outsider's");
+  assert.equal(await createRegistry(script, onlyForeign, trusted).getEntry(invoiceKey), null, "a squatted key reads as free");
+  // A transition builder uses the same lookup: the pledge spends the deployment's entry.
+  const pledge = await createRegistry(script, both, trusted).pledge(invoiceKey, lender);
+  assert.ok(body(pledge).inputs.some(input => input.txId === "10".repeat(32)));
+  // Two entries with the trusted parties still fail closed.
+  const duplicate = { ...ours, input: { txHash: "15".repeat(32), outputIndex: 1 } };
+  const twoOfOurs = { ...provider(), fetchAddressUTxOs: async (address: string) =>
+    address === script.address ? [ours, duplicate] : funds.filter(f => f.output.address === address) };
+  await assert.rejects(createRegistry(script, twoOfOurs, trusted).getEntry(invoiceKey), { code: "submit-failed" });
 });
 
 test("awaitConfirmation handles pending, included, rejected and provider-failed transactions", async () => {

@@ -11,7 +11,7 @@ import type {
   ActionType, Actor, ChainReceipt, CheckRequest, CheckResult, CommitmentFieldsV1, Currency, InvoiceExtraction, Money,
   ProofProgress, RegistryEntry, RegistryEventKind, StatusCode, ThresholdId, UnsignedTx,
 } from "@invoice-veil/shared";
-import { roleForKeyHash } from "./chain.js";
+import { isPlatformEntry, roleForKeyHash } from "./chain.js";
 import { decryptBankDetail } from "./auth.js";
 import { commitmentOpens } from "./checks.js";
 import type {
@@ -53,6 +53,8 @@ const refusals: Record<ActionType, string> = {
 };
 
 const amountMessage = "Enter a positive amount with no more than two decimal places.";
+/** Invoice numbers: ASCII letters and digits, with spaces and - / . _ # between them (no invisible characters). */
+const invoiceNumberPattern = /^[A-Za-z0-9][A-Za-z0-9 \-/._#]*$/;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Parsing: the shape of the request. Value rules (ranges, matching amounts) are checked after the role and status.
@@ -146,9 +148,28 @@ async function commit(
   });
 }
 
-async function submit(services: Services, build: () => Promise<UnsignedTx>, signers: Role[]): Promise<ChainReceipt> {
+/**
+ * Builds, signs and submits. With `pending`, the transaction is stored as a pending chain event before it is
+ * sent (its id is known once built), so an uncertain submission outcome never loses the id: the indexer confirms
+ * the event if the transaction landed. A definite refusal removes the pending event again.
+ */
+async function submit(
+  services: Services, build: () => Promise<UnsignedTx>, signers: Role[],
+  pending?: { invoice: InvoiceState; kind: RegistryEventKind; invoiceKey: string },
+): Promise<ChainReceipt> {
   const tx = await build();
-  return signAndSubmit(services.chain.registry, tx, signers.map((role) => services.chain.signer(role)));
+  if (pending) {
+    await services.prisma.$transaction((db) => recordSubmitted(db, pending.invoice, pending.kind, tx.txId, pending.invoiceKey));
+  }
+  try {
+    return await signAndSubmit(services.chain.registry, tx, signers.map((role) => services.chain.signer(role)));
+  } catch (error) {
+    const uncertain = error instanceof RegistryError && error.code === "submit-failed";
+    if (pending && !uncertain) {
+      await services.prisma.chainEvent.deleteMany({ where: { txId: tx.txId, kind: pending.kind, blockTime: null } });
+    }
+    throw error;
+  }
 }
 
 function chainFailure(error: unknown, doing: string): never {
@@ -268,6 +289,11 @@ async function submitForReview(services: Services, invoice: InvoiceState, fields
   const invoiceNumber = fields.invoiceNumber.trim();
   requireThat(invoiceNumber.length > 0 && fields.invoiceNumber.length <= 50,
     () => invalidInput("Enter an invoice number up to 50 characters."));
+  // The registry key hashes the number (docs/interfaces.md § 1). Invisible or lookalike characters would give a
+  // duplicate of a real invoice a new key while it looks identical to the buyer, so only plain printable ASCII
+  // (letters, digits, spaces and common punctuation) is accepted.
+  requireThat(invoiceNumberPattern.test(invoiceNumber),
+    () => invalidInput("Use only letters A-Z, digits, spaces and the characters - / . _ # in the invoice number."));
   requireThat(Number.isInteger(fields.termDays) && fields.termDays >= 1 && fields.termDays <= 365,
     () => invalidInput("Enter a payment term between 1 and 365 days."));
   await commit(services, invoice, "AWAITING_BUYER_REVIEW", refused, undefined, {
@@ -309,11 +335,28 @@ async function saveVersion(
   });
 }
 
-/** The fields and salt that open `commitment`: from the approved record holding it, else from a version row. */
-async function committedFieldsOf(services: Services, commitment: string): Promise<Committed | null> {
+/**
+ * The supplier whose record registered `commitment` (the earliest approved record or saved version holding it),
+ * or null when no record here holds it, as for an entry registered outside this API.
+ */
+async function commitmentOwner(services: Services, commitment: string): Promise<string | null> {
+  const { prisma } = services;
+  const record = await prisma.invoice.findFirst({ where: { commitment }, orderBy: { createdAt: "asc" }, select: { supplierId: true } });
+  if (record) return record.supplierId;
+  const version = await prisma.invoiceVersion.findFirst({
+    where: { commitment }, orderBy: { createdAt: "asc" }, select: { invoice: { select: { supplierId: true } } },
+  });
+  return version?.invoice.supplierId ?? null;
+}
+
+/**
+ * The fields and salt that open `commitment`: from the approved record holding it, else from a version row.
+ * Only records of `supplierId` are read, so one supplier never takes over another supplier's committed fields.
+ */
+async function committedFieldsOf(services: Services, commitment: string, supplierId: string): Promise<Committed | null> {
   const { prisma } = services;
   const approved = await prisma.invoice.findFirst({
-    where: { commitment, salt: { not: null }, documentHash: { not: null }, dueDate: { not: null } },
+    where: { commitment, supplierId, salt: { not: null }, documentHash: { not: null }, dueDate: { not: null } },
     orderBy: { createdAt: "asc" },
   });
   if (approved?.salt && approved.documentHash && approved.dueDate && isCurrency(approved.currency)) {
@@ -323,7 +366,7 @@ async function committedFieldsOf(services: Services, commitment: string): Promis
     };
   }
   // Saved before submitting, for an approval that failed between submitting and saving (see approve).
-  const version = await prisma.invoiceVersion.findFirst({ where: { commitment }, orderBy: { createdAt: "asc" } });
+  const version = await prisma.invoiceVersion.findFirst({ where: { commitment, invoice: { supplierId } }, orderBy: { createdAt: "asc" } });
   if (version?.salt && isCurrency(version.currency)) {
     return {
       amountMinor: version.amountMinor, currency: version.currency, dueDate: isoDay(version.dueDate),
@@ -338,11 +381,25 @@ async function committedFieldsOf(services: Services, commitment: string): Promis
  * entry and takes over the committed fields of the record that registered it, so it opens the same commitment:
  * it is the same invoice. A second pledge is then refused by the validator itself (docs/interfaces.md § 1).
  * The same path makes a retried approval safe after a failure between submitting and saving.
+ *
+ * Only the same supplier's invoice may be linked. The key has no supplier in it (docs/interfaces.md § 1), so another
+ * supplier's invoice with the same number for this buyer has the same key: linking it would copy that supplier's
+ * private amount, due date and salt onto this record. Such an approval is refused instead.
+ *
+ * Only an entry that names the platform's own supplier and buyer keys is ours. Anyone can mint an entry for any
+ * key (the mint policy does not enforce uniqueness), so an entry with other parties is refused, never linked.
  */
 async function linkToEntry(
   services: Services, invoice: InvoiceState, entry: RegistryEntry, approved: Omit<Committed, "salt" | "commitment">,
 ): Promise<Registration> {
-  let committed = await committedFieldsOf(services, entry.commitment);
+  requireThat(isPlatformEntry(services.chain, entry), () => wrongStatus(
+    "Another party has registered this invoice number on Cardano. Check the invoice number with the buyer.",
+  ));
+  const owner = await commitmentOwner(services, entry.commitment);
+  requireThat(owner === null || owner === invoice.supplierId, () => wrongStatus(
+    "Another supplier has already registered this invoice number with this buyer. Check the invoice number.",
+  ));
+  let committed = await committedFieldsOf(services, entry.commitment, invoice.supplierId);
   if (!committed) {
     // Registered outside this API: keep this record's own fields. The lender's checks will not pass for it.
     const salt = randomHex32();
@@ -388,7 +445,7 @@ async function approve(services: Services, invoice: InvoiceState, action: Extrac
     try {
       const receipt = await submit(services, () => chain.registry.register({
         invoiceKey: key, commitment, supplier: chain.keyHashes.supplier, buyer: chain.keyHashes.buyer,
-      }), ["buyer"]);
+      }), ["buyer"], { invoice, kind: "registered", invoiceKey: key });
       registration = { ...approved, salt, commitment, entry: null, txId: receipt.txId };
     } catch (error) {
       if (!(error instanceof RegistryError && error.code === "already-registered")) chainFailure(error, "register the invoice");
@@ -509,7 +566,8 @@ async function signPledge(services: Services, role: LenderRole, invoice: Invoice
   let receipt: ChainReceipt;
   try {
     // No state check here: a second pledge must be refused by the validator itself (docs/interfaces.md § 3).
-    receipt = await submit(services, () => chain.registry.pledge(key, chain.keyHashes[role]), ["supplier", role]);
+    receipt = await submit(services, () => chain.registry.pledge(key, chain.keyHashes[role]), ["supplier", role],
+      { invoice, kind: "pledged", invoiceKey: key });
   } catch (error) {
     if (error instanceof RegistryError && error.code === "script-rejected") {
       throw alreadyFinanced("Cardano rejected the pledge because this invoice is already financed.");
@@ -680,7 +738,7 @@ async function sendBalance(services: Services, role: LenderRole, organizationId:
   const { balance } = offerFigures(invoice.amountMinor, selectedOffer(invoice));
   let receipt: ChainReceipt;
   try {
-    receipt = await submit(services, () => chain.registry.close(key), [role]);
+    receipt = await submit(services, () => chain.registry.close(key), [role], { invoice, kind: "closed", invoiceKey: key });
   } catch (error) {
     if (error instanceof RegistryError && error.code === "script-rejected") {
       throw wrongStatus("Cardano refused to close this invoice.");
@@ -795,7 +853,8 @@ export function deleteInvoiceBeforePledge(services: Services, reference: string,
       if (entry?.state === "Available") {
         let receipt: ChainReceipt;
         try {
-          receipt = await submit(services, () => services.chain.registry.cancel(invoiceKey), ["buyer", "supplier"]);
+          receipt = await submit(services, () => services.chain.registry.cancel(invoiceKey), ["buyer", "supplier"],
+            { invoice, kind: "cancelled", invoiceKey });
         } catch (error) {
           if (error instanceof RegistryError && ["script-rejected", "not-found"].includes(error.code)) {
             throw wrongStatus("Cardano no longer shows this invoice as available. Refresh the invoice before trying again.");
@@ -978,7 +1037,8 @@ export async function uploadInvoice(
   });
   requireThat(supplier && buyer, () => invalidInput("Choose an active buyer organization."));
   const uploaded = await readInvoice(services, file);
-  const orders = await prisma.purchaseOrder.findMany({ where: { buyerId }, select: { id: true, reference: true } });
+  // Only this supplier's orders with this buyer: the reference comes from the supplier's own file.
+  const orders = await prisma.purchaseOrder.findMany({ where: { buyerId, supplierId }, select: { id: true, reference: true } });
 
   for (let attempt = 1; ; attempt += 1) {
     const reference = await nextReference(services);

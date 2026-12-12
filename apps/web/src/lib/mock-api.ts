@@ -8,10 +8,10 @@ import { relativeDate, validDay } from './dates'
 import { validateDocumentFile } from './documents'
 import { amountIn } from './money'
 import type { Money } from './money'
-import { buyerName, createDraft, recordStatus, sampleId, seedInvoices, supplierName, trackRecord, transactionId } from './mock-fixtures'
+import { buyerName, createDraft, mockLenderNames, recordStatus, sampleId, seedInvoices, supplierName, trackRecord, transactionId } from './mock-fixtures'
 import type { MockChainEntry, MockInvoice } from './mock-fixtures'
 import { validQuote } from './offers'
-import { isLender, participants } from './roles'
+import { isLender } from './roles'
 import type { LenderRole, Role } from './roles'
 
 const chainDelay = 3_000
@@ -161,7 +161,7 @@ function paymentInstruction(invoice: MockInvoice): PaymentInstruction | null {
   const { currency, minorUnits } = invoice.fields.amount
   const penalty = invoice.late ? invoice.late.lenderMinor + invoice.late.supplierMinor : 0
   return {
-    lender: participants[lender].name,
+    lender: mockLenderNames[lender],
     bank: lender === 'lender-a' ? 'Demo Commercial Bank' : 'Demo Mercantile Bank',
     branch: 'Colombo',
     account: lender === 'lender-a' ? '0042 0000 6901' : '0042 0000 6902',
@@ -225,7 +225,8 @@ function project(role: Role, invoice: MockInvoice, now: number): InvoiceDetail {
     return {
       ...base, viewer: role, canDelete: canDeleteInvoice(invoice, now),
       documents: invoice.documents, fields: invoice.fields, proof: proofStage(invoice, now),
-      proofMinimum: threshold(invoice), offers: invoice.offers, selectedLender: invoice.selectedLender, settlement: settlement(invoice),
+      proofMinimum: threshold(invoice), offers: invoice.offers, selectedLender: invoice.selectedLender,
+      selectedLenderName: invoice.selectedLender ? mockLenderNames[invoice.selectedLender] : null, settlement: settlement(invoice),
       supplierPenalty: invoice.late ? amountIn(currency, invoice.late.supplierMinor) : null,
     }
   }
@@ -346,13 +347,13 @@ function runAction(
     case 'quote':
       requireCondition(isLender(role) && listingStatuses.has(status), 'This listing is closed to new quotes.')
       requireCondition(validQuote(action.terms), 'Enter valid quote percentages. Advance and fee together cannot exceed 100%.')
-      invoice.offers = [...invoice.offers.filter(({ lender }) => lender !== role), { ...action.terms, lender: role }]
+      invoice.offers = [...invoice.offers.filter(({ lender }) => lender !== role), { ...action.terms, lender: role, lenderName: mockLenderNames[role] }]
       recordStatus(invoice, 'Offers received', now)
       return
     case 'select-offer':
       if (isPledged(invoice) && invoice.selectedLender && action.lender !== invoice.selectedLender) {
         throw new ChainRejectionError(
-          `Cardano rejected the second financing: this invoice is already pledged to ${participants[invoice.selectedLender].name}.`,
+          `Cardano rejected the second financing: this invoice is already pledged to ${mockLenderNames[invoice.selectedLender]}.`,
         )
       }
       requireCondition(role === 'supplier' && status === 'Offers received' &&

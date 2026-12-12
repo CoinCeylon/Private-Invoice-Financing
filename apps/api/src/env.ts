@@ -18,6 +18,8 @@ for (const file of envFiles) {
 
 // Compose supplies a local DATABASE_URL. An explicit cloud URL takes precedence
 // for both the API and Prisma migrations without changing the local default.
-if (process.env.CLOUD_DATABASE_URL?.trim()) {
+// IGNORE_CLOUD_DATABASE_URL=1 keeps the given DATABASE_URL: the test database
+// helper sets it so migrations for a throwaway database never reach the cloud.
+if (process.env.IGNORE_CLOUD_DATABASE_URL !== "1" && process.env.CLOUD_DATABASE_URL?.trim()) {
   process.env.DATABASE_URL = process.env.CLOUD_DATABASE_URL.trim();
 }

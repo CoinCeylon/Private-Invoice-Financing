@@ -5,7 +5,7 @@ import { after, before, describe, it } from "node:test";
 import type { BuyerInvoice, InvoiceDetail, LenderInvoice, QuoteTerms, SupplierInvoice } from "./contract.js";
 import { isoDay } from "./dates.js";
 import { skipWithoutDatabase } from "./testing/database.js";
-import { pdfBytes, startHarness } from "./testing/harness.js";
+import { fixtureLender, fixturePaymentReference, pdfBytes, startHarness } from "./testing/harness.js";
 import type { Harness } from "./testing/harness.js";
 
 const lkr = (minorUnits: number) => ({ minorUnits, currency: "LKR" as const });
@@ -85,13 +85,10 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
     assert.equal((await h.get("buyer", `/invoices/${id}`)).status, 404, "a draft is the supplier's alone");
   });
 
-  it("stores a generated sample invoice when no file is sent", async () => {
-    const id = await h.sample();
-    const draft = as<SupplierInvoice>(await h.detail("supplier", id));
-    assert.equal(draft.fields.invoiceNumber, `GP-${id.slice(-4)}`);
-    assert.deepEqual(draft.documents.invoice.fields.amount, lkr(15_000_000));
-    const file = await h.get("supplier", `/invoices/${id}/documents/invoice`);
-    assert.match(Buffer.from(await file.arrayBuffer()).toString("latin1"), /^%PDF-1\.4/);
+  it("refuses an upload without a file (no generated sample invoices)", async () => {
+    assert.deepEqual(await errorOf(await h.upload("supplier")), {
+      status: 400, error: "Upload an invoice document.", code: "invalid-input",
+    });
   });
 
   it("refuses uploads from other roles, files that are not documents, and extraction outages", async () => {
@@ -147,7 +144,7 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
     await h.must("lender-b", id, { type: "quote", terms: offerB });
     const offers = as<SupplierInvoice>(await h.detail("supplier", id));
     assert.equal(offers.status, "Offers received");
-    assert.deepEqual(offers.offers, [{ lender: "lender-a", ...offerA }, { lender: "lender-b", ...offerB }]);
+    assert.deepEqual(offers.offers, [{ ...fixtureLender("lender-a"), ...offerA }, { ...fixtureLender("lender-b"), ...offerB }]);
 
     await h.must("supplier", id, { type: "select-offer", lender: "lender-a" });
     const review = as<LenderInvoice>(await h.detail("lender-a", id));
@@ -161,11 +158,11 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
 
     const instructed = as<BuyerInvoice>(await h.detail("buyer", id));
     assert.deepEqual(instructed.instruction, {
-      lender: "Lender A", bank: "Demo Commercial Bank", branch: "Colombo", account: "0042 0000 6901",
-      reference: `INV-${id.slice(-4)}-01`, amount: lkr(12_000_000), dueDate: available.dueDate,
+      lender: fixtureLender("lender-a").lenderName, bank: "Demo Commercial Bank", branch: "Colombo", account: "0042 0000 6901",
+      reference: fixturePaymentReference(id, "lender-a"), amount: lkr(12_000_000), dueDate: available.dueDate,
     });
 
-    await h.must("buyer", id, { type: "upload-slip", source: { kind: "demo", matches: false } });
+    assert.equal((await h.uploadSlip(id, "transfer-mismatch.pdf")).status, 204);
     const mismatch = as<BuyerInvoice>(await h.detail("buyer", id));
     assert.equal(mismatch.status, "Slip uploaded");
     assert.equal(mismatch.slip?.result, "mismatch");
@@ -175,16 +172,18 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
     const form = new FormData();
     form.append("action", JSON.stringify({ type: "upload-slip", source: { kind: "upload" } }));
     form.append("file", new Blob([pdfBytes("slip")], { type: "application/pdf" }), "transfer-ok.pdf");
-    const slip = await fetch(`${h.url}/invoices/${id}/actions?role=buyer`, { method: "POST", body: form });
+    const slip = await fetch(`${h.url}/invoices/${id}/actions?role=buyer`, {
+      method: "POST", body: form, headers: h.headers("buyer"),
+    });
     await h.services.jobs.idle();
     assert.equal(slip.status, 204);
     assert.deepEqual(h.extraction.slips.at(-1), {
-      amount_minor: 12_000_000, currency: "LKR", destination_account: "0042 0000 6901", reference: `INV-${id.slice(-4)}-01`,
+      amount_minor: 12_000_000, currency: "LKR", destination_account: "0042 0000 6901", reference: fixturePaymentReference(id, "lender-a"),
     });
     const paid = as<BuyerInvoice>(await h.detail("buyer", id));
     assert.equal(paid.status, "Paid by buyer – awaiting lender");
     assert.deepEqual(paid.slip, {
-      fileName: "transfer-ok.pdf", amount: lkr(12_000_000), reference: `INV-${id.slice(-4)}-01`, result: "match", reasons: [],
+      fileName: "transfer-ok.pdf", amount: lkr(12_000_000), reference: fixturePaymentReference(id, "lender-a"), result: "match", reasons: [],
     });
 
     await h.must("lender-a", id, {
@@ -227,10 +226,11 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
     });
 
     const bad = await fetch(`${h.url}/invoices/${id}/actions?role=supplier`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "dance" }),
+      method: "POST", headers: { "content-type": "application/json", ...h.headers("supplier") },
+      body: JSON.stringify({ type: "dance" }),
     });
     assert.deepEqual(await errorOf(bad), { status: 400, error: "Unknown action.", code: "invalid-input" });
-    const noRole = await fetch(`${h.url}/invoices/${id}`);
+    const noRole = await fetch(`${h.url}/invoices/${id}`, { headers: h.headers("supplier") });
     assert.equal((await errorOf(noRole)).code, "invalid-input");
     assert.equal((await h.act("lender-a", "INV-2026-9999", { type: "list" })).status, 404);
 
@@ -284,8 +284,8 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
     await h.must("lender-b", id, { type: "send-advance" });
     await h.must("buyer", id, { type: "instruct-payment" });
     const instruction = as<BuyerInvoice>(await h.detail("buyer", id)).instruction;
-    assert.equal(instruction?.lender, "Lender B", "the buyer pays whoever Cardano records");
-    assert.equal(instruction?.reference, `INV-${id.slice(-4)}-02`);
+    assert.equal(instruction?.lender, fixtureLender("lender-b").lenderName, "the buyer pays whoever Cardano records");
+    assert.equal(instruction?.reference, fixturePaymentReference(id, "lender-b"));
 
     const receipt = { amount: lkr(12_000_000), arrivalDate: isoDay(new Date()) };
     assert.equal((await h.act("lender-a", id, { type: "confirm-payment", receipt })).status, 403);

@@ -53,7 +53,6 @@ export async function createChainServices(mode: ChainMode): Promise<ChainService
       import("@invoice-veil/proof-verifier"),
     ]);
 
-  const registry = createCardanoRegistryFromEnv();
   const mnemonicNames = {
     supplier: "CARDANO_SUPPLIER_MNEMONIC",
     buyer: "CARDANO_BUYER_MNEMONIC",
@@ -67,6 +66,11 @@ export async function createChainServices(mode: ChainMode): Promise<ChainService
       return [role, await createDemoSigner(mnemonic)];
     }),
   )) as Record<DemoRole, Signer>;
+  // Lookups trust only entries naming the platform's supplier and buyer keys: anyone can mint an entry for any
+  // invoice key, and a foreign duplicate must not block or impersonate the platform's entry.
+  const registry = createCardanoRegistryFromEnv(process.env, {
+    trustedParties: { supplier: signers.supplier.keyHash, buyer: signers.buyer.keyHash },
+  });
 
   return {
     mode: "real",
@@ -96,4 +100,18 @@ export function roleForKeyHash(chain: ChainServices, keyHash: KeyHash | null): D
   if (!keyHash) return null;
   const roles = Object.keys(chain.keyHashes) as DemoRole[];
   return roles.find((role) => chain.keyHashes[role] === keyHash) ?? null;
+}
+
+/** The supplier and buyer keys the platform registers with: only entries naming both are the platform's own. */
+export function platformParties(chain: ChainServices): { supplier: KeyHash; buyer: KeyHash } {
+  return { supplier: chain.keyHashes.supplier, buyer: chain.keyHashes.buyer };
+}
+
+/**
+ * Whether a registry entry was registered by this platform. Anyone can mint an entry for any invoice key, so an
+ * entry with other supplier or buyer keys must never be linked to, or update, a platform invoice.
+ */
+export function isPlatformEntry(chain: ChainServices, entry: { supplier: KeyHash; buyer: KeyHash }): boolean {
+  const parties = platformParties(chain);
+  return entry.supplier === parties.supplier && entry.buyer === parties.buyer;
 }

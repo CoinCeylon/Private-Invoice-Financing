@@ -9,6 +9,7 @@ Called only by the Express API, never by browsers.
 """
 from __future__ import annotations
 
+import io
 import json
 import base64
 import os
@@ -19,9 +20,12 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import pdfplumber
 import pytesseract
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from PIL import ImageOps
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .checks import check_invoice
@@ -31,7 +35,11 @@ from .schemas import (
     PaymentInstruction, SlipExtraction,
 )
 from .slip import match_slip, parse_slip
-from .text import DocumentText, UnsupportedDocument, read_document
+from .text import (
+    MAX_PAGES, DocumentText, DocumentTooLarge, UnsupportedDocument, open_image, read_document, render_page,
+)
+
+GEMINI_DPI = 180
 
 MAX_BYTES = 10 * 1024 * 1024
 
@@ -133,7 +141,10 @@ async def _read_upload(file: UploadFile) -> DocumentText:
     if not data:
         raise HTTPException(400, "The file is empty.")
     try:
-        doc = read_document(data)
+        # OCR is CPU-bound and blocking: keep it off the event loop.
+        doc = await run_in_threadpool(read_document, data)
+    except DocumentTooLarge as exc:
+        raise HTTPException(413, str(exc)) from exc
     except UnsupportedDocument as exc:
         raise HTTPException(415, str(exc)) from exc
     if len(doc.text.strip()) < 10:
@@ -143,6 +154,21 @@ async def _read_upload(file: UploadFile) -> DocumentText:
 
 def _info(doc: DocumentText) -> DocumentInfo:
     return DocumentInfo(source=doc.source, pages=doc.pages, ocr_confidence=doc.ocr_confidence)
+
+
+def _gemini_images(raw: bytes) -> list[bytes]:
+    """Turn an upload into JPEG pages for Gemini, within the same pixel limits as OCR."""
+    if raw[:5] == b"%PDF-":
+        with pdfplumber.open(io.BytesIO(raw)) as pdf:
+            images = [render_page(page, GEMINI_DPI).convert("RGB") for page in pdf.pages[:MAX_PAGES]]
+    else:
+        images = [ImageOps.exif_transpose(open_image(raw)).convert("RGB")]
+    encoded = []
+    for image in images:
+        output = io.BytesIO()
+        image.save(output, format="JPEG", quality=88, optimize=True)
+        encoded.append(output.getvalue())
+    return encoded
 
 
 @app.get("/health")
@@ -160,31 +186,14 @@ async def extract_invoice(file: UploadFile = File(...)) -> InvoiceExtraction:
         if not raw:
             raise HTTPException(400, "The file is empty.")
         try:
-            if raw[:5] == b"%PDF-":
-                import io
-                import pdfplumber
-
-                with pdfplumber.open(io.BytesIO(raw)) as pdf:
-                    pages = pdf.pages[:5]
-                    images = [page.to_image(resolution=180).original.convert("RGB") for page in pages]
-            else:
-                from PIL import Image, ImageOps, UnidentifiedImageError
-
-                image = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
-                images = [image]
+            encoded = await run_in_threadpool(_gemini_images, raw)
+        except DocumentTooLarge as exc:
+            raise HTTPException(413, str(exc)) from exc
         except Exception as exc:
-            if isinstance(exc, HTTPException):
-                raise
             raise HTTPException(415, "Upload a readable PDF, PNG or JPEG invoice.") from exc
-        if not images:
+        if not encoded:
             raise HTTPException(422, "The invoice PDF has no readable pages.")
-        encoded = []
-        import io
-        for image in images:
-            output = io.BytesIO()
-            image.save(output, format="JPEG", quality=88, optimize=True)
-            encoded.append(output.getvalue())
-        data = _gemini_extract(encoded, ["image/jpeg"] * len(encoded))
+        data = await run_in_threadpool(_gemini_extract, encoded, ["image/jpeg"] * len(encoded))
         return _gemini_response(data, len(encoded), ["image/jpeg"] * len(encoded))
     doc = await _read_upload(file)
     fields, items, reasons = parse_invoice(doc)
