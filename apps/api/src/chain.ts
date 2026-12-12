@@ -4,12 +4,14 @@
 import type { CardanoRegistry, KeyHash, MinimumValueProver, Signer } from "@invoice-veil/shared";
 import { FakeProver, FakeRegistry, fakeKeyHashes, fakeSigner } from "@invoice-veil/shared/fakes";
 import type { DemoRole } from "./demo-organizations.js";
+import { HttpError } from "./errors.js";
 
 export const chainModes = ["fake", "real"] as const;
 export type ChainMode = (typeof chainModes)[number];
 
 export interface ChainServices {
   mode: ChainMode;
+  unavailableReason?: string;
   registry: CardanoRegistry;
   prover: MinimumValueProver;
   /** Cardano payment key hash of each demo organization's wallet. */
@@ -37,16 +39,21 @@ export function createFakeChain(): ChainServices {
 export async function createChainServices(mode: ChainMode): Promise<ChainServices> {
   if (mode === "fake") return createFakeChain();
 
+  const required = ["CARDANO_SUPPLIER_MNEMONIC", "CARDANO_BUYER_MNEMONIC",
+    "CARDANO_LENDER_A_MNEMONIC", "CARDANO_LENDER_B_MNEMONIC", "MIDNIGHT_WALLET_SEED",
+    "MIDNIGHT_CONTRACT_ADDRESS"];
+  const missing = required.filter((name) => !process.env[name]?.trim());
+  if (missing.length) throw new Error(`Real chain configuration missing: ${missing.join(", ")}.`);
+
   // Load the network libraries only for real mode. Fake-mode development does not need the generated Midnight
   // contract artifacts or the chain SDKs to be initialized.
-  const [{ createCardanoRegistry, createDemoSigner }, { createMinimumValueProver, midnightConfigFromEnv }] =
+  const [{ createCardanoRegistryFromEnv, createDemoSigner }, { createMinimumValueProver, midnightConfigFromEnv }] =
     await Promise.all([
       import("@invoice-veil/cardano-registry"),
       import("@invoice-veil/proof-verifier"),
     ]);
 
-  const projectId = process.env.BLOCKFROST_PROJECT_ID?.trim();
-  if (!projectId) throw new Error("BLOCKFROST_PROJECT_ID is required when CHAIN_MODE=real.");
+  const registry = createCardanoRegistryFromEnv();
   const mnemonicNames = {
     supplier: "CARDANO_SUPPLIER_MNEMONIC",
     buyer: "CARDANO_BUYER_MNEMONIC",
@@ -63,12 +70,25 @@ export async function createChainServices(mode: ChainMode): Promise<ChainService
 
   return {
     mode: "real",
-    registry: createCardanoRegistry({ network: "preprod", blockfrostProjectId: projectId }),
+    registry,
     prover: createMinimumValueProver(midnightConfigFromEnv()),
     keyHashes: Object.fromEntries(
       Object.entries(signers).map(([role, signer]) => [role, signer.keyHash]),
     ) as Record<DemoRole, KeyHash>,
     signer: (role) => signers[role],
+  };
+}
+
+/** Keep account services online without ever substituting simulated chain results. */
+export function createUnavailableChain(): ChainServices {
+  const unavailableReason = "Real chain services are unavailable. Complete the testnet wallet configuration and compile the Midnight contract, then restart the API.";
+  const fail = (): never => { throw new HttpError(503, "chain-unavailable", unavailableReason); };
+  return {
+    mode: "real", unavailableReason,
+    registry: new Proxy({} as CardanoRegistry, { get: fail }),
+    prover: new Proxy({} as MinimumValueProver, { get: fail }),
+    keyHashes: new Proxy({} as Record<DemoRole, KeyHash>, { get: fail }),
+    signer: fail,
   };
 }
 

@@ -29,7 +29,7 @@ interface AppShellProps {
 }
 
 type Theme = 'light' | 'dark'
-type NetworkStatus = 'checking' | 'up' | 'down' | 'simulated'
+type NetworkStatus = 'checking' | 'up' | 'down' | 'simulated' | 'unknown'
 
 function useNetworkStatus() {
   const [status, setStatus] = useState({ cardano: 'checking' as NetworkStatus, midnight: 'checking' as NetworkStatus, gemini: 'checking' as NetworkStatus })
@@ -53,7 +53,7 @@ function useNetworkStatus() {
 }
 
 function NetworkRow({ label, status, ai = false }: { label: string; status: NetworkStatus; ai?: boolean }) {
-  const wording = status === 'up' ? 'Live' : status === 'down' ? 'Unavailable' : status === 'simulated' ? 'Simulated' : 'Checking'
+  const wording = status === 'up' ? 'Live' : status === 'down' ? 'Unavailable' : status === 'simulated' ? 'Simulated' : status === 'unknown' ? 'Not verified' : 'Checking'
   return <span title={`${label}: ${wording}`} aria-label={`${label}: ${wording}`}><span className={`network-node${ai ? ' network-node--ai' : ''} network-node--${status}`} aria-hidden="true" />{label}<small className="network-state">{wording}</small></span>
 }
 

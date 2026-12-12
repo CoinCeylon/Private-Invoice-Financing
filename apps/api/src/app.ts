@@ -50,7 +50,8 @@ export function createApp(services: Services, options: AppOptions = {}): express
     try {
       await prisma.$queryRaw`SELECT 1`;
       res.json({
-        status: "ok", database: "connected", chainMode: services.chain.mode,
+        status: services.chain.unavailableReason ? "degraded" : "ok", database: "connected", chainMode: services.chain.mode,
+        chainStatus: services.chain.unavailableReason ? "unavailable" : "initialized",
       });
     } catch {
       res.status(503).json({ status: "error", database: "unreachable", chainMode: services.chain.mode });
@@ -69,8 +70,8 @@ export function createApp(services: Services, options: AppOptions = {}): express
     const live = services.chain.mode === "real";
     res.json({
       timestamp: new Date().toISOString(),
-      cardano: live ? "up" : "simulated",
-      midnight: live ? "up" : "simulated",
+      cardano: live ? (services.chain.unavailableReason ? "down" : "unknown") : "simulated",
+      midnight: live ? (services.chain.unavailableReason ? "down" : "unknown") : "simulated",
       gemini: extraction === "up" ? "up" : "down",
       chainMode: services.chain.mode,
     });
@@ -136,6 +137,15 @@ export function createApp(services: Services, options: AppOptions = {}): express
       throw invalidInput("Status must be ACTIVE or SUSPENDED.");
     }
     res.json({ account: await setAccountStatus(prisma, actor, param(req, "id"), req.body.status) });
+  });
+
+  // Refuse finance work before it can write partial state when chain initialization failed.
+  app.use((_req, res, next) => {
+    if (services.chain.unavailableReason) {
+      res.status(503).json({ error: services.chain.unavailableReason, code: "chain-unavailable" });
+      return;
+    }
+    next();
   });
 
   // The most recently updated invoice this role can see that is registered on Cardano. 404 when there is none.

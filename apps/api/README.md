@@ -105,13 +105,42 @@ Errors are `{ "error": "<sentence>", "code": "..." }`.
 
 ## Known limits
 
-- `CHAIN_MODE=real` uses the Cardano Preprod registry and Midnight prover. Set `BLOCKFROST_PROJECT_ID`, all four
+- `CHAIN_MODE=real` uses the Cardano Preprod registry and Midnight prover. Configure the selected provider, all four
   `CARDANO_*_MNEMONIC` variables, `MIDNIGHT_WALLET_SEED`, and `MIDNIGHT_CONTRACT_ADDRESS` in the API environment.
   These must be dedicated testnet wallets; the API currently signs transactions with platform-managed test wallets.
-- The real Cardano adapter currently uses Blockfrost Preprod. Midnight settings and endpoint overrides are documented
+- The real Cardano adapter supports Demeter or Blockfrost Preprod. Midnight settings and endpoint overrides are documented
   in the repository `.env.example` and `docs/interfaces.md` § 9.
 - Late payments, penalties and Defaulted (Stage 3) are not built: `late`, `supplierPenalty` and `lenderPenalty`
   are always null and no action leads to `Late` or `Defaulted`.
 - `CHAIN_MODE=fake` remains the local default. Cardano signing wallets are still configured as server-side test wallets,
   so assigning a newly registered lender to an on-chain signing identity requires a separate wallet-onboarding change.
 - In fake mode the chains live in memory; the API replays the database into them when it starts.
+
+## Real-chain startup and login availability
+
+`CHAIN_MODE=real` uses Cardano Preprod and Midnight Preview by default. The API
+honors `CARDANO_PROVIDER=demeter` and `CARDANO_EVALUATOR=ogmios`; a Blockfrost
+project ID is required only when the selected Cardano provider is Blockfrost.
+
+Configure the four `CARDANO_*_MNEMONIC` values (supplier, buyer, lender A and
+lender B), `MIDNIGHT_WALLET_SEED`, and `MIDNIGHT_CONTRACT_ADDRESS` in the private
+root `.env`. Use dedicated funded testnet wallets. The current server-side role
+wallet model is for testnet integration testing, not production custody.
+
+Both Docker images install Compact 0.36.1 and compile/build the Midnight library.
+Rebuild the development image after pulling these changes:
+
+```sh
+docker compose --profile dev up -d --build dev-app
+```
+
+The compiled app uses `docker compose --profile app up -d --build` and port 8080;
+the development app uses port 5173. Docker uses the internal proof-server address.
+
+Missing chain configuration or artifacts no longer take login offline. `/health`
+returns HTTP 200 for a connected account database and reports `status: degraded`
+and `chainStatus: unavailable` when chain initialization fails. Finance routes
+return HTTP 503 before writing state; no fake adapters are substituted. Restart
+after completing the configuration. `chainStatus: initialized` only means the
+libraries initialized; it does not verify funding, provider reachability, or an
+end-to-end transaction. Network indicators show unverified connectivity honestly.

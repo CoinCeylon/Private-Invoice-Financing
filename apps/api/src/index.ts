@@ -1,7 +1,7 @@
 import "./env.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createApp } from "./app.js";
-import { createChainServices, parseChainMode } from "./chain.js";
+import { createChainServices, createUnavailableChain, parseChainMode } from "./chain.js";
 import { createExtractionClient } from "./extraction.js";
 import { PrismaClient } from "./generated/prisma/client.js";
 import { ChainIndexer } from "./indexer.js";
@@ -14,7 +14,10 @@ const extractionUrl = process.env.EXTRACTION_URL ?? "http://localhost:8000";
 const indexerIntervalMs = Number(process.env.INDEXER_INTERVAL_MS ?? 5_000);
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
-const chain = await createChainServices(mode);
+const chain = await createChainServices(mode).catch((error: unknown) => {
+  console.error("Real chain initialization failed. Account services remain available:", error);
+  return createUnavailableChain();
+});
 
 let lastSlot = -1;
 try {
@@ -35,7 +38,7 @@ const services: Services = {
 };
 
 // Transactions the API submits are confirmed by the indexer; poll for them (and for anything else on chain).
-setInterval(() => {
+if (!chain.unavailableReason) setInterval(() => {
   indexer.sync().catch((error: unknown) => console.warn("Chain indexer run failed:", error));
 }, indexerIntervalMs).unref();
 

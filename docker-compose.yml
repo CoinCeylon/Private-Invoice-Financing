@@ -1,4 +1,4 @@
-services:
+﻿services:
   postgres:
     image: postgres:16
     restart: unless-stopped
@@ -44,8 +44,8 @@ services:
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: "postgresql://neondb_owner:npg_U0kEJ5jvcgFr@ep-hidden-leaf-bk62rj6b-pooler.c-2.ap-southeast-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
-      CLOUD_DATABASE_URL: "${CLOUD_DATABASE_URL:-}"
+      DATABASE_URL: "${CLOUD_DATABASE_URL:?Set CLOUD_DATABASE_URL in the private .env}"
+      CLOUD_DATABASE_URL: "${CLOUD_DATABASE_URL:?Set CLOUD_DATABASE_URL in the private .env}"
       CLOUD_DATABASE_DIRECT_URL: "${CLOUD_DATABASE_DIRECT_URL:-}"
       EXTRACTION_URL: http://extraction:8000
       CHAIN_MODE: "${CHAIN_MODE:-fake}"
@@ -76,6 +76,8 @@ services:
 
       # Midnight configuration
       MIDNIGHT_PROOF_SERVER_URL: http://proof-server:6300
+      MIDNIGHT_NETWORK: "${MIDNIGHT_NETWORK:-preview}"
+      MIDNIGHT_BLOCKFROST_PROJECT_ID: "${MIDNIGHT_BLOCKFROST_PROJECT_ID:-}"
       MIDNIGHT_INDEXER_URL: "${MIDNIGHT_INDEXER_URL:-}"
       MIDNIGHT_NODE_URL: "${MIDNIGHT_NODE_URL:-}"
       MIDNIGHT_CONTRACT_ADDRESS: "${MIDNIGHT_CONTRACT_ADDRESS:-}"
@@ -110,10 +112,13 @@ services:
     init: true
     command:
       - sh
-      - -lc
+      - -c
       - >-
         pnpm install --frozen-lockfile
         && pnpm --filter @invoice-veil/shared build
+        && pnpm --filter @invoice-veil/cardano-registry build
+        && pnpm --filter @invoice-veil/proof-verifier compile
+        && pnpm --filter @invoice-veil/proof-verifier build
         && pnpm --filter api exec prisma generate
         && pnpm --filter api exec prisma migrate deploy
         && pnpm --recursive --parallel --filter @invoice-veil/shared --filter api --filter web dev
@@ -131,6 +136,8 @@ services:
       CLOUD_DATABASE_DIRECT_URL: "${CLOUD_DATABASE_DIRECT_URL:-}"
       EXTRACTION_URL: http://extraction:8000
       INVOICE_API_UPSTREAM: http://localhost:4000
+      MIDNIGHT_PROOF_SERVER_URL: http://proof-server:6300
+      PROOF_SERVER_URL: http://proof-server:6300
       CHOKIDAR_USEPOLLING: "true"
       CHOKIDAR_INTERVAL: "500"
       CHAIN_MODE: "${CHAIN_MODE:-fake}"
