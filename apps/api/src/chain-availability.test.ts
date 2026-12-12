@@ -41,8 +41,9 @@ test("real-chain initialization failure preserves login and blocks finance write
     assert.equal(health.chainMode, "real");
     assert.equal(health.status, "degraded");
     const networks = await (await fetch(`${base}/health/networks`)).json();
-    assert.equal(networks.cardano, "down");
-    assert.equal(networks.midnight, "down");
+    assert.equal(networks.cardano, "setup");
+    assert.equal(networks.midnight, "setup");
+    assert.match(networks.chainReason, /wallet configuration/);
     const mutation = await fetch(`${base}/invoices`, { method: "POST" });
     assert.equal(mutation.status, 503);
     assert.equal((await mutation.json()).code, "chain-unavailable");

@@ -70,10 +70,11 @@ export function createApp(services: Services, options: AppOptions = {}): express
     const live = services.chain.mode === "real";
     res.json({
       timestamp: new Date().toISOString(),
-      cardano: live ? (services.chain.unavailableReason ? "down" : "unknown") : "simulated",
-      midnight: live ? (services.chain.unavailableReason ? "down" : "unknown") : "simulated",
+      cardano: live ? (services.chain.unavailableReason ? "setup" : "unknown") : "simulated",
+      midnight: live ? (services.chain.unavailableReason ? "setup" : "unknown") : "simulated",
       gemini: extraction === "up" ? "up" : "down",
       chainMode: services.chain.mode,
+      chainReason: services.chain.unavailableReason ?? null,
     });
   });
 
