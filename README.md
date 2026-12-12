@@ -93,11 +93,15 @@ A second try fails, and the buyer looks at this board to know whom to pay.
 
 | Role | Access |
 | --- | --- |
-| **Supplier** | Registers an organization account. A manager must approve it before invoices can be uploaded. |
-| **Buyer** | Registers an organization account and reviews invoices addressed to that organization. |
-| **Lender** | Registers an organization account to view listings and submit financing offers. |
-| **Manager** | Approves suppliers and can restrict supplier, buyer, or lender accounts. |
-| **Admin** | Software owner. Creates and manages manager accounts. |
+| **Supplier** | Registers an organization account. A manager must approve it before it can sign in and upload invoices. |
+| **Buyer** | Registers an organization account. A manager must approve it before it can review invoices addressed to that organization. |
+| **Lender** | Registers an organization account with payout details. A manager must approve it before it can view listings and quote. |
+| **Manager** | Approves or rejects every supplier, buyer and lender account (one by one or all at once), restricts or restores them, and sees network totals. Cannot act on invoices. |
+| **Admin** | Software owner. Everything a manager does, plus creating, restricting and restoring managers. |
+
+Both management roles get a dashboard instead of a finance workspace, with tabs for Overview, Approvals, Accounts and
+Invoices (read only); the admin also has Managers. Invoice approval stays with the buyer, because the buyer's approval
+is what registers the invoice on Cardano; management never sees offers, fees or documents.
 
 Each account signs in with its email and password. Organizations and invoices are created from account input; the
 database is no longer populated with sample companies or invoices. The first admin is created with a one-time
