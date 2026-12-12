@@ -58,9 +58,21 @@ export function isSelectedLender(role: Role, invoice: InvoiceState, organization
 }
 
 export function canView(role: Role, invoice: InvoiceState, organizationId?: string): boolean {
+  if (invoice.status === "CANCELLED") return false;
   if (role === "supplier") return !organizationId || invoice.supplierId === organizationId;
   if (role === "buyer") return invoice.status !== "DRAFT" && (!organizationId || invoice.buyerId === organizationId);
   return isListed(invoice.status) || invoice.offers.some(({ lender }) => lender === (organizationId ?? role));
+}
+
+export function canDeleteBeforePledge(invoice: InvoiceState): boolean {
+  return invoice.status !== "CANCELLED" &&
+    !["PLEDGED", "ADVANCE_PAID", "PAYMENT_INSTRUCTED", "SLIP_UPLOADED", "PAID_BY_BUYER_AWAITING_LENDER",
+      "PAYMENT_CONFIRMED", "LATE", "DISPUTED", "BALANCE_SENT", "DEFAULTED", "CLOSED"].includes(invoice.status) &&
+    !["Pledged", "Defaulted", "Closed"].includes(invoice.registryState ?? "") &&
+    !invoice.chain.some(({ confirmed }) => !confirmed) &&
+    !invoice.chain.some(({ network, kind }) => network === "CARDANO" && kind === "pledged") &&
+    (!invoice.proofStage || invoice.proofStage === "complete") &&
+    !invoice.advance && !invoice.buyerPayment && !invoice.balance;
 }
 
 /** Amount, supplier, due date, documents. Everyone but the lenders that were not selected. */
@@ -249,6 +261,7 @@ export function project(role: Role, invoice: InvoiceState, context: ViewContext,
     const detail: SupplierInvoice = {
       ...base,
       viewer: role,
+      canDelete: canDeleteBeforePledge(invoice),
       documents: documents(invoice),
       fields: fields(invoice),
       proof: invoice.proofStage,

@@ -20,6 +20,18 @@ const proofChainAt = 1_750
 const slipDelay = 1_250
 
 const listingStatuses = new Set<InvoiceStatus>(['Listed', 'Offers received'])
+const undeletableStatuses = new Set<InvoiceStatus>([
+  'Pledged', 'Advance paid', 'Payment instructed', 'Slip uploaded', 'Payment confirmed',
+  'Late', 'Disputed', 'Balance sent', 'Defaulted', 'Closed',
+])
+
+function canDeleteInvoice(invoice: MockInvoice, time: number): boolean {
+  return !undeletableStatuses.has(invoice.status) && !receiptStatuses.has(invoice.status) &&
+    !invoice.chain.some(({ title }) => title === 'Pledge recorded') &&
+    !invoice.chain.some(({ confirmationAt }) => time < confirmationAt) &&
+    (invoice.proofStartedAt === null || proofStage(invoice, time) === 'complete')
+}
+
 const receiptStatuses = new Set<InvoiceStatus>([
   'Advance paid', 'Payment instructed', 'Slip uploaded', 'Paid by buyer – awaiting lender', 'Late', 'Disputed',
 ])
@@ -211,7 +223,8 @@ function project(role: Role, invoice: MockInvoice, now: number): InvoiceDetail {
 
   if (role === 'supplier') {
     return {
-      ...base, viewer: role, documents: invoice.documents, fields: invoice.fields, proof: proofStage(invoice, now),
+      ...base, viewer: role, canDelete: canDeleteInvoice(invoice, now),
+      documents: invoice.documents, fields: invoice.fields, proof: proofStage(invoice, now),
       proofMinimum: threshold(invoice), offers: invoice.offers, selectedLender: invoice.selectedLender, settlement: settlement(invoice),
       supplierPenalty: invoice.late ? amountIn(currency, invoice.late.supplierMinor) : null,
     }
@@ -440,6 +453,22 @@ export function createMockApi({
       const id = `INV-2026-${String(nextId++).padStart(4, '0')}`
       invoices.unshift(createDraft(id, now(), file))
       return id
+    },
+    async deleteInvoice(role, id) {
+      await delay(latency)
+      requireCondition(role === 'supplier', 'Only the supplier can delete this invoice.')
+      const index = invoices.findIndex((record) => record.id === id)
+      requireCondition(index !== -1, 'This invoice is unavailable.')
+      requireCondition(canDeleteInvoice(invoices[index], now()),
+        'The invoice can no longer be deleted after a lender starts the pledge process.')
+      invoices.splice(index, 1)
+    },
+    async rerunInvoiceExtraction(role, id) {
+      await delay(latency)
+      requireCondition(role === 'supplier', 'Only the supplier can run invoice extraction.')
+      const invoice = invoices.find((record) => record.id === id)
+      requireCondition(invoice?.status === 'Draft', 'Extraction can only be rerun on a draft invoice.')
+      return structuredClone(invoice.fields)
     },
     async act(role, id, action) {
       await delay(latency)

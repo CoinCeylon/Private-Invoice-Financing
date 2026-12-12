@@ -1,7 +1,7 @@
 import { routes } from '@invoice-veil/shared'
 import type { DocumentKind } from '@invoice-veil/shared'
 import type {
-  InvoiceAction, InvoiceDetail, InvoiceDocuments, InvoiceSummary, InvoiceVeilApi, LedgerSnapshot,
+  InvoiceAction, InvoiceDetail, InvoiceDocuments, InvoiceFields, InvoiceSummary, InvoiceVeilApi, LedgerSnapshot,
 } from './api'
 import type { Role } from './roles'
 
@@ -121,6 +121,13 @@ export function createHttpApi(baseUrl = '/api'): InvoiceVeilApi {
       const response = await ok(await request(routes.invoices, role, { method: 'POST', body }))
       const { id } = await response.json() as { id: string }
       return id
+    },
+    async deleteInvoice(role, id) {
+      await ok(await request(routes.deleteInvoice(id), role, { method: 'DELETE' }))
+    },
+    async rerunInvoiceExtraction(role, id) {
+      const response = await ok(await request(routes.rerunInvoiceExtraction(id), role, { method: 'POST' }))
+      return response.json() as Promise<InvoiceFields>
     },
     async act(role, id, action: InvoiceAction) {
       const init: RequestInit = action.type === 'upload-slip' && action.source.kind === 'upload'

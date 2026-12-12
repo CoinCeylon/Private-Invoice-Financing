@@ -33,7 +33,7 @@ import { KeyedLock } from "./jobs.js";
 import { offerFigures, validQuote } from "./offers.js";
 import type { Services } from "./services.js";
 import { sha256Hex } from "./uploads.js";
-import { canView, isSelectedLender, paymentInstruction, pledgeConfirmed } from "./views.js";
+import { canDeleteBeforePledge, canView, isSelectedLender, paymentInstruction, pledgeConfirmed } from "./views.js";
 
 /** The message for an action refused because of the role or the status (same as the mock). */
 const refusals: Record<ActionType, string> = {
@@ -702,6 +702,168 @@ async function sendBalance(services: Services, role: LenderRole, organizationId:
 
 /** Actions on one invoice run one at a time (see KeyedLock); the status compare-and-set backs this up. */
 const invoiceLocks = new KeyedLock();
+
+/** Reruns the configured extraction service against a supplier's stored draft invoice. */
+export function rerunInvoiceExtraction(services: Services, reference: string, supplierId: string): Promise<InvoiceFields> {
+  return invoiceLocks.run(reference, async () => {
+    const invoice = await loadInvoice(services.prisma, reference);
+    if (!invoice || invoice.supplierId !== supplierId) throw notFound();
+    requireThat(invoice.status === "DRAFT", () => wrongStatus("Extraction can only be rerun on a draft invoice."));
+    const document = await services.prisma.document.findFirst({
+      where: { invoiceId: invoice.id, kind: "INVOICE" },
+      select: { id: true, fileName: true, contentType: true, content: true },
+    });
+    requireThat(document, () => wrongStatus("The original invoice document is unavailable."));
+
+    let extraction: InvoiceExtraction;
+    try {
+      extraction = await services.extraction.extractInvoice({
+        name: document.fileName,
+        contentType: document.contentType,
+        bytes: new Uint8Array(document.content),
+      });
+    } catch (error) {
+      if (error instanceof ExtractionError && error.kind === "unreadable") throw invalidInput(error.message);
+      if (error instanceof ExtractionError) throw extractionFailed("The extraction service is unavailable. Try again later.");
+      throw error;
+    }
+
+    const read = extraction.fields;
+    const currency = isCurrency(read.currency?.value) ? read.currency.value : "LKR";
+    const total = safeInteger(read.total_minor?.value);
+    const term = safeInteger(read.terms_days?.value);
+    const fields: InvoiceFields = {
+      invoiceNumber: text(read.invoice_number?.value)?.trim().slice(0, 50) ?? "",
+      amount: { minorUnits: total !== null && total > 0 ? total : 0, currency },
+      termDays: term !== null && term >= 1 && term <= 365 ? term : 0,
+    };
+
+    await services.prisma.$transaction(async (tx) => {
+      const current = await tx.invoice.findFirst({ where: { id: invoice.id, supplierId, status: "DRAFT" }, select: { id: true } });
+      requireThat(current, () => wrongStatus("Extraction can only be rerun on a draft invoice."));
+      await tx.document.update({
+        where: { id: document.id },
+        data: {
+          extraction: extraction as unknown as Prisma.InputJsonValue,
+          lowConfidence: [...flaggedFields(extraction)],
+        },
+      });
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          invoiceNumber: fields.invoiceNumber || null,
+          currency: fields.amount.currency,
+          amountMinor: BigInt(fields.amount.minorUnits),
+          termDays: fields.termDays,
+        },
+      });
+    });
+    return fields;
+  });
+}
+
+/** Withdraws an unpledged invoice, cancelling its still-available Cardano entry before erasing its documents. */
+export function deleteInvoiceBeforePledge(services: Services, reference: string, supplierId: string): Promise<void> {
+  return invoiceLocks.run(reference, async () => {
+    const invoice = await loadInvoice(services.prisma, reference);
+    if (!invoice || invoice.supplierId !== supplierId) throw notFound();
+    requireThat(canDeleteBeforePledge(invoice), () => wrongStatus(
+      "This invoice cannot be deleted after the lender starts the pledge process or while chain activity is pending.",
+    ));
+    requireThat(!invoice.proofStage || invoice.proofStage === "complete", () => wrongStatus(
+      "Wait for the invoice proof to finish before deleting it.",
+    ));
+    requireThat(!invoice.advance && !invoice.buyerPayment && !invoice.balance, () => wrongStatus(
+      "An invoice with a payment record cannot be deleted.",
+    ));
+
+    const { invoiceKey } = invoice;
+    if (invoiceKey) {
+      const anotherLiveInvoice = await services.prisma.invoice.findFirst({
+        where: { invoiceKey, id: { not: invoice.id }, status: { not: "CANCELLED" } }, select: { id: true },
+      });
+      requireThat(!anotherLiveInvoice, () => wrongStatus(
+        "This Cardano invoice key is shared by another active invoice and cannot be cancelled.",
+      ));
+
+      let entry: RegistryEntry | null;
+      try {
+        entry = await services.chain.registry.getEntry(invoiceKey);
+      } catch (error) {
+        chainFailure(error, "check the invoice before deleting it");
+      }
+      if (entry?.state === "Available") {
+        let receipt: ChainReceipt;
+        try {
+          receipt = await submit(services, () => services.chain.registry.cancel(invoiceKey), ["buyer", "supplier"]);
+        } catch (error) {
+          if (error instanceof RegistryError && ["script-rejected", "not-found"].includes(error.code)) {
+            throw wrongStatus("Cardano no longer shows this invoice as available. Refresh the invoice before trying again.");
+          }
+          chainFailure(error, "cancel the invoice");
+        }
+        await services.prisma.$transaction((tx) => recordSubmitted(tx, invoice, "cancelled", receipt.txId, invoiceKey));
+        let confirmation: { confirmed: boolean; slot: number | null };
+        try {
+          confirmation = await services.chain.registry.awaitConfirmation(receipt.txId);
+        } catch (error) {
+          chainFailure(error, "confirm the invoice cancellation");
+        }
+        await syncIndexer(services);
+        requireThat(confirmation.confirmed, () => wrongStatus(
+          "The Cardano cancellation is pending. The invoice is still here; try again after it confirms.",
+        ));
+      } else if (entry?.state === "Cancelled") {
+        await syncIndexer(services);
+      } else if (entry) {
+        throw wrongStatus("The invoice is no longer available to cancel on Cardano.");
+      }
+    }
+
+    await services.prisma.$transaction(async (tx) => {
+      const current = await tx.invoice.findFirst({
+        where: {
+          id: invoice.id, supplierId, status: { notIn: ["CANCELLED", "PLEDGED", "ADVANCE_PAID", "PAYMENT_INSTRUCTED",
+            "SLIP_UPLOADED", "PAID_BY_BUYER_AWAITING_LENDER", "PAYMENT_CONFIRMED", "LATE", "DISPUTED", "BALANCE_SENT", "DEFAULTED", "CLOSED"] },
+          payments: { none: {} },
+          AND: [
+            { chainEvents: { none: { network: "CARDANO", kind: "pledged" } } },
+            { chainEvents: { none: { blockTime: null } } },
+          ],
+        },
+        select: { id: true },
+      });
+      requireThat(current, () => wrongStatus("The invoice can no longer be deleted."));
+
+      const listing = await tx.listing.findUnique({ where: { invoiceId: invoice.id }, select: { id: true } });
+      if (listing) {
+        await tx.listing.update({ where: { id: listing.id }, data: { selectedOfferId: null, selectedAt: null } });
+        await tx.offer.deleteMany({ where: { listingId: listing.id } });
+        await tx.listing.delete({ where: { id: listing.id } });
+      }
+
+      const documents = await tx.document.findMany({ where: { invoiceId: invoice.id }, select: { id: true } });
+      const documentIds = documents.map(({ id }) => id);
+      if (documentIds.length) {
+        await tx.purchaseOrder.updateMany({ where: { documentId: { in: documentIds } }, data: { documentId: null } });
+        await tx.deliveryReceipt.updateMany({ where: { documentId: { in: documentIds } }, data: { documentId: null } });
+        await tx.payment.updateMany({ where: { slipDocumentId: { in: documentIds } }, data: { slipDocumentId: null } });
+        await tx.document.deleteMany({ where: { id: { in: documentIds } } });
+      }
+      await tx.invoiceVersion.deleteMany({ where: { invoiceId: invoice.id } });
+      await tx.invoiceStatusChange.deleteMany({ where: { invoiceId: invoice.id } });
+
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          status: "CANCELLED", invoiceNumber: null, currency: "LKR", amountMinor: 0n, termDays: 0, dueDate: null,
+          purchaseOrderId: null, checkResult: Prisma.DbNull, documentHash: null, salt: null,
+          proofThresholdId: null, proofTxId: null, proofStage: null,
+        },
+      });
+    });
+  });
+}
 
 /**
  * Runs one action for a role. 404 when the invoice is missing or not visible to the role (never says which),

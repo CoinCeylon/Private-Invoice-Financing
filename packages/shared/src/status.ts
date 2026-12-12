@@ -20,6 +20,7 @@ export const statusLabels = {
   BALANCE_SENT: "Balance sent",
   DEFAULTED: "Defaulted",
   CLOSED: "Closed",
+  CANCELLED: "Cancelled",
 } as const;
 
 export type StatusCode = keyof typeof statusLabels;

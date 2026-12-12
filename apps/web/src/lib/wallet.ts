@@ -1,6 +1,7 @@
 /**
  * CIP-30 wallet connection through Mesh `BrowserWallet`. Mesh is loaded on first use so it stays out of the main bundle.
- * The wallet is read-only here: address and balance. Signing stays on the server-side test wallets (docs/interfaces.md).
+ * Current connection is read-only: address and balance. Production transactions must be authorized by each
+ * organization's connected wallet; server-held role mnemonics are demo-only and must not be used in production.
  */
 export interface InstalledWallet {
   id: string

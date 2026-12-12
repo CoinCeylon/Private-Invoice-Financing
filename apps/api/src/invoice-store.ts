@@ -261,7 +261,7 @@ export function toInvoiceState(row: InvoiceRow): InvoiceState {
 }
 
 export async function loadInvoice(db: Db, reference: string): Promise<InvoiceState | null> {
-  const row = await db.invoice.findUnique({ where: { reference }, include: invoiceInclude });
+  const row = await db.invoice.findFirst({ where: { reference, status: { not: "CANCELLED" } }, include: invoiceInclude });
   return row ? toInvoiceState(row) : null;
 }
 
@@ -288,7 +288,7 @@ export async function listInvoices(
   db: Db, role: Role, where: Prisma.InvoiceWhereInput = {}, organizationId?: string,
 ): Promise<InvoiceState[]> {
   const rows = await db.invoice.findMany({
-    where: { AND: [visibleTo(role, organizationId ?? demoOrganizations[role].id), where] },
+    where: { AND: [{ status: { not: "CANCELLED" } }, visibleTo(role, organizationId ?? demoOrganizations[role].id), where] },
     include: invoiceInclude,
     orderBy: { createdAt: "desc" },
   });

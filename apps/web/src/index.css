@@ -965,6 +965,17 @@ body:has(.auth-page--entry) { overflow-x: hidden; overflow-y: auto; }
   background: transparent;
 }
 
+.network-state {
+  margin-left: auto;
+  font-size: 0.68rem;
+  opacity: 0.8;
+}
+
+.network-node--up { background: #3ca878; border-color: #3ca878; }
+.network-node--down { background: #d85b5b; border-color: #d85b5b; }
+.network-node--simulated { background: #d5a53b; border-color: #d5a53b; }
+.network-node--checking { background: #a6a6a6; border-color: #a6a6a6; }
+
 .theme-button {
   justify-content: start;
   width: 100%;

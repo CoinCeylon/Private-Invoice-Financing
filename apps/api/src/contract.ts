@@ -133,6 +133,7 @@ interface InvoiceDetailBase extends InvoiceSummary {
 
 export interface SupplierInvoice extends InvoiceDetailBase {
   viewer: "supplier";
+  canDelete: boolean;
   documents: InvoiceDocuments;
   fields: InvoiceFields;
   proof: ProofStage | null;
