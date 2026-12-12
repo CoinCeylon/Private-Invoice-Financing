@@ -209,10 +209,19 @@ export function createApp(services: Services, options: AppOptions = {}): express
   app.get(routes.ledgerSnapshot, async (req, res) => {
     const role = await roleOf(prisma, req);
     const account = await requireAccount(prisma, req);
-    const registered = await listInvoices(prisma, role, { invoiceKey: { not: null } }, account.organizationId ?? undefined);
-    const latest = registered.sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())[0];
-    if (!latest) throw notFound("No registered invoice to show yet.");
-    res.json(ledgerSnapshot(role, latest, await viewContext(services, role, [latest]), account.organizationId ?? undefined));
+    const organizationId = account.organizationId ?? undefined;
+    const registered = await listInvoices(prisma, role, { invoiceKey: { not: null } }, organizationId);
+    registered.sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
+    // The snapshot always states a proven minimum, so it shows the latest invoice whose minimum this role can
+    // rely on: a lender only one whose Midnight proof verifies against its Cardano entry (bounded chain reads).
+    for (const invoice of registered.slice(0, 10)) {
+      const context = await viewContext(services, role, [invoice]);
+      if (summarize(role, invoice, context, organizationId).provenMinimum) {
+        res.json(ledgerSnapshot(role, invoice, context, organizationId));
+        return;
+      }
+    }
+    throw notFound("No registered invoice to show yet.");
   });
 
   app.get(routes.invoices, async (req, res) => {

@@ -1,7 +1,7 @@
 import "./env.js";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createApp, parseTrustProxy } from "./app.js";
-import { createChainServices, createUnavailableChain, parseChainMode } from "./chain.js";
+import { createChainServices, createUnavailableChain, parseChainMode, platformParties } from "./chain.js";
 import { createExtractionClient } from "./extraction.js";
 import { PrismaClient } from "./generated/prisma/client.js";
 import { ChainIndexer } from "./indexer.js";
@@ -27,7 +27,8 @@ try {
   console.error("Startup recovery failed (is the database up?). Continuing without it:", error);
 }
 
-const indexer = new ChainIndexer(prisma, chain.registry, lastSlot);
+// Only the platform's own entries update invoices (an unavailable chain has no keys and never syncs).
+const indexer = new ChainIndexer(prisma, chain.registry, lastSlot, chain.unavailableReason ? undefined : platformParties(chain));
 const services: Services = {
   prisma,
   chain,

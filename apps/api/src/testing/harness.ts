@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import type { CheckRequest, CheckResult, InvoiceExtraction, SlipExtraction, SlipInstruction } from "@invoice-veil/shared";
 import { createApp } from "../app.js";
 import { encryptBankDetail } from "../auth.js";
-import { createFakeChain } from "../chain.js";
+import { createFakeChain, platformParties } from "../chain.js";
 import type { InvoiceAction, InvoiceDetail, InvoiceSummary, Role } from "../contract.js";
 import { sampleInvoice } from "../demo-documents.js";
 import { demoOrganizations, demoRoles, isDemoRole } from "../demo-organizations.js";
@@ -157,7 +157,7 @@ export async function startHarness(now: () => Date = () => new Date()): Promise<
     chain,
     extraction,
     jobs: new BackgroundJobs(),
-    indexer: new ChainIndexer(database.prisma, chain.registry),
+    indexer: new ChainIndexer(database.prisma, chain.registry, -1, platformParties(chain)),
     now,
   };
   const server: Server = createServer(createApp(services));

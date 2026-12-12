@@ -117,6 +117,8 @@ type TransportConfig = {
 };
 
 export const DEMETER_PREPROD_URL = "https://cardano-preprod.blockfrost-m1.demeter.run/api/v0/";
+/** At most 5,000 UTxOs are read for one address (100 per page). */
+export const MAX_ADDRESS_UTXO_PAGES = 50;
 
 function demeterBaseUrl(value: string | undefined): string {
   const raw = value?.trim() || DEMETER_PREPROD_URL;
@@ -477,14 +479,18 @@ function compatibleProvider(config: TransportConfig, options: ProviderOptions = 
     },
     async fetchAddressUTxOs(address, asset) {
       const results: UTxO[] = [];
-      const path = `addresses/${address}/utxos${asset ? "/" + asset : ""}`;
-      for (let page = 1; ; page++) {
+      const path = `addresses/${encodeURIComponent(address)}/utxos${asset ? "/" + encodeURIComponent(asset) : ""}`;
+      // Anyone can send dust to a public wallet address: bound the pages read so a flooded wallet fails
+      // quickly with a clear error instead of stalling every transaction built from it.
+      for (let page = 1; page <= MAX_ADDRESS_UTXO_PAGES; page++) {
         const data = await request(`${path}?count=100&page=${page}`, undefined, page === 1);
         if (data === null) return [];
         if (!Array.isArray(data)) throw new RegistryError("provider-unavailable", "Invalid UTxO response.");
         results.push(...data.map(row => utxo(row as BlockfrostOutput & { tx_hash: string })));
         if (data.length < 100) return results;
       }
+      throw new RegistryError("provider-unavailable",
+        `The address holds more than ${MAX_ADDRESS_UTXO_PAGES * 100} UTxOs. Consolidate the wallet before building transactions.`);
     },
     async fetchUTxOs(txHash, outputIndex) {
       const data = await request(`txs/${txHash}/utxos`, undefined, true) as { outputs: BlockfrostOutput[] } | null;

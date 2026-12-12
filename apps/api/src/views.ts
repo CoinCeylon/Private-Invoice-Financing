@@ -316,7 +316,8 @@ export function ledgerSnapshot(role: Role, invoice: InvoiceState, context: ViewC
     buyer: summary.buyer,
     status: summary.status,
     amount: summary.amount,
-    provenMinimum: thresholdMoney(invoice.currency),
+    // The route only picks an invoice whose minimum this role can rely on (summary.provenMinimum is set).
+    provenMinimum: summary.provenMinimum ?? thresholdMoney(invoice.currency),
     termDays: summary.termDays,
     chain: invoice.chain.map(chainEntry),
   };

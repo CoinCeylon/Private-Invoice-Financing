@@ -72,6 +72,13 @@ async function passwordHash(password: string): Promise<string> {
   return `scrypt$${salt.toString("hex")}$${derived.toString("hex")}`;
 }
 
+/** A real scrypt hash of a random secret: checked against when the email is unknown, and never matched. */
+let unknownAccountHashValue: Promise<string> | undefined;
+function unknownAccountHash(): Promise<string> {
+  unknownAccountHashValue ??= passwordHash(randomBytes(32).toString("hex"));
+  return unknownAccountHashValue;
+}
+
 async function passwordMatches(password: string, stored: string): Promise<boolean> {
   const [algorithm, saltHex, hashHex] = stored.split("$");
   if (algorithm !== "scrypt" || !/^[0-9a-f]{32}$/.test(saltHex ?? "") || !/^[0-9a-f]{128}$/.test(hashHex ?? "")) return false;
@@ -143,6 +150,17 @@ export async function registerAccount(prisma: PrismaClient, body: unknown, res: 
     throw invalidInput("Lender accounts need a bank name, branch, and account number for payment instructions.");
   }
   const organizationRole = role;
+  // Checked before the (deliberately slow) password hash, so duplicates cost nothing.
+  if (await prisma.userAccount.findUnique({ where: { email: emailAddress }, select: { id: true } })) {
+    throw invalidInput("An account with this email already exists.");
+  }
+  // Suppliers choose a buyer by name: a second organization with an existing name in the same role could pose as
+  // it (for example a copy of a real buyer that receives a supplier's invoice). Names are unique per role.
+  if (await prisma.organization.findFirst({
+    where: { role: organizationRole, name: { equals: orgName, mode: "insensitive" } }, select: { id: true },
+  })) {
+    throw invalidInput("An organization with this name is already registered. Ask a manager to add you to it.");
+  }
   const hashedPassword = await passwordHash(pass);
   try {
     const account = await prisma.$transaction(async (tx) => {
@@ -173,7 +191,9 @@ export async function login(prisma: PrismaClient, body: unknown, res: Response) 
   const emailAddress = email(value.email);
   const pass = typeof value.password === "string" ? value.password : "";
   const account = emailAddress ? await prisma.userAccount.findUnique({ where: { email: emailAddress }, include: { organization: true } }) : null;
-  if (!account || !(await passwordMatches(pass, account.passwordHash))) throw forbidden("Email or password is incorrect.");
+  // Always run one password hash, so the response time does not reveal whether the email has an account.
+  const matches = await passwordMatches(pass, account?.passwordHash ?? await unknownAccountHash());
+  if (!account || !matches) throw forbidden("Email or password is incorrect.");
   if (account.status === "SUSPENDED") throw forbidden("This account has been suspended. Contact a manager.");
   if (account.status === "PENDING") throw forbidden("Your supplier account is waiting for manager approval.");
   await newSession(prisma, account, res);

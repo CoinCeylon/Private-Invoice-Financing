@@ -90,8 +90,11 @@ export function recordStatus(invoice: MockInvoice, status: InvoiceStatus, at: nu
   }
 }
 
-export const offerA: Offer = { lender: 'lender-a', advanceBps: 7500, feeBps: 250, recourseBps: 5000 }
-export const offerB: Offer = { lender: 'lender-b', advanceBps: 7000, feeBps: 300, recourseBps: 5000 }
+/** Fictional lender organization names. The real API returns each lender organization's name with its offer. */
+export const mockLenderNames = { 'lender-a': 'Lender A', 'lender-b': 'Lender B' } as const
+
+export const offerA: Offer = { lender: 'lender-a', lenderName: mockLenderNames['lender-a'], advanceBps: 7500, feeBps: 250, recourseBps: 5000 }
+export const offerB: Offer = { lender: 'lender-b', lenderName: mockLenderNames['lender-b'], advanceBps: 7000, feeBps: 300, recourseBps: 5000 }
 
 export function seedInvoices(now: number): MockInvoice[] {
   const start = now - 60_000
@@ -176,7 +179,7 @@ export function seedInvoices(now: number): MockInvoice[] {
   })
 
   const exportInvoice = seeded('INV-2026-0044', 'USD', [
-    { lender: 'lender-a', advanceBps: 8000, feeBps: 200, recourseBps: 5000 },
+    { lender: 'lender-a', lenderName: mockLenderNames['lender-a'], advanceBps: 8000, feeBps: 200, recourseBps: 5000 },
   ])
 
   return [sample, review, late, defaulted, exportInvoice]

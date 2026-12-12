@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createMockApi } from '../../lib/mock-api'
-import { offerA, offerB, sampleId } from '../../lib/mock-fixtures'
+import { offerA, sampleId } from '../../lib/mock-fixtures'
 import { fakeActions, withDom } from '../../test/dom'
 import type { SupplierInvoice } from '../../lib/api'
 
@@ -105,25 +105,28 @@ it('after selection: documents are open to the chosen lender only and the second
     expect(ui.getByRole('heading', { name: 'Document disclosure' })).toBeTruthy()
     expect(ui.getAllByText('Lender A only').length).toBeGreaterThanOrEqual(3)
     expect(ui.getByText('Documents sealed')).toBeTruthy()
-    expect(ui.getByRole('status').textContent).toMatch(/Waiting for Lender A/)
+    expect(ui.getByRole('status').textContent).toMatch(/Waiting for the selected lender to review the documents/)
     // Offer buttons are gone once a lender is selected.
     expect(ui.queryByRole('button', { name: 'Select offer' })).toBeNull()
   })
 }, timeout)
 
-it('after the pledge: the demo control asks to finance the same invoice with the other lender', async () => {
+// The demo control that asked to finance a pledged invoice again was removed with the other demo controls;
+// Cardano's refusal of a second financing is covered by mock-api.test.ts and the API workflow tests.
+it('after the pledge: tracks settlement and offers no way to finance the invoice again', async () => {
   const invoice = await supplierView(sampleId, async (api) => {
     await api.act('supplier', sampleId, { type: 'select-offer', lender: offerA.lender })
     await api.act(offerA.lender, sampleId, { type: 'sign-pledge' })
   })
 
-  await withDom(async ({ render, within, fireEvent }) => {
+  await withDom(async ({ render, within }) => {
     const { SupplierWorkflow } = await import('./supplier-workflow')
     const actions = fakeActions()
     const { container } = render(<SupplierWorkflow invoice={invoice} actions={actions} />)
     const ui = within(container)
 
-    fireEvent.click(ui.getByRole('button', { name: /Try financing with Lender B too/ }))
-    expect(actions.run).toHaveBeenCalledWith({ type: 'select-offer', lender: offerB.lender })
+    expect(ui.getByRole('heading', { name: 'Settlement tracker' })).toBeTruthy()
+    expect(ui.queryByRole('button', { name: /Select offer|Try financing/ })).toBeNull()
+    expect(actions.run).not.toHaveBeenCalled()
   })
 }, timeout)

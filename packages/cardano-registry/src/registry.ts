@@ -7,7 +7,9 @@ import { decodeDatum, encodeDatum, encodeRegister, encodeSpend, hex } from "./en
 import type { RegistryDatum, SpendAction } from "./encoding.js";
 import type { BuildParameters, RegistryProvider } from "./provider.js";
 import { uniqueRecord, toRegistryEntry, utxoRef as ref, validValue, valueFingerprint } from "./queries.js";
+import type { TrustedParties } from "./queries.js";
 import { listRegistryEvents } from "./events.js";
+import type { ReconstructionCache } from "./events.js";
 import { awaitTransactionConfirmation } from "./confirmations.js";
 import { assembleSignedTransaction } from "./signing.js";
 
@@ -34,15 +36,32 @@ async function fromProvider<T>(query: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Largest wallet outputs considered for funding one transaction, plus ADA-only outputs kept for collateral. */
+const MAX_FUNDING_CANDIDATES = 100;
+const MAX_COLLATERAL_CANDIDATES = 5;
+
 export function unavailable(): never {
   throw new RegistryError("provider-unavailable", "This operation is outside the transaction-construction phase.");
 }
 
-export function createRegistry(script: RegistryScript, provider: RegistryProvider): CardanoRegistry {
+export interface RegistryOptions {
+  /**
+   * The supplier and buyer keys this deployment registers with. When set, `getEntry`, the transition builders
+   * and the registration pre-check ignore entries naming other keys, so an outsider's duplicate for the same
+   * invoice key can neither block nor impersonate this deployment's entry.
+   */
+  trustedParties?: TrustedParties;
+}
+
+export function createRegistry(script: RegistryScript, provider: RegistryProvider, options: RegistryOptions = {}): CardanoRegistry {
+  // Confirmed transactions already reconstructed by listEvents: the indexer polls it, and anyone can add
+  // transactions to the script address, so each one is fetched in detail only once.
+  const reconstructed: ReconstructionCache = new Map();
+
   async function lookup(invoiceKey: string) {
     const unit = script.policyId + invoiceKey;
     const outputs = await fromProvider(() => provider.fetchAddressUTxOs(script.address, unit));
-    return uniqueRecord(script, outputs, invoiceKey);
+    return uniqueRecord(script, outputs, invoiceKey, options.trustedParties);
   }
 
   async function build(
@@ -84,6 +103,15 @@ export function createRegistry(script: RegistryScript, provider: RegistryProvide
         throw new RegistryError("provider-unavailable", "The provider reported conflicting funding outputs.");
       }
       funds.set(ref(utxo), utxo);
+    }
+    // Others can send dust to the public wallet address. Coin selection and evaluation use only the largest
+    // outputs (and a few ADA-only ones for collateral), so dust cannot slow down every transaction.
+    if (funds.size > MAX_FUNDING_CANDIDATES) {
+      const byAda = [...funds.values()].sort((a, b) => ada(a) > ada(b) ? -1 : ada(a) < ada(b) ? 1 : ref(a).localeCompare(ref(b)));
+      const kept = [...byAda.slice(0, MAX_FUNDING_CANDIDATES),
+        ...byAda.filter(utxo => utxo.output.amount.length === 1).slice(0, MAX_COLLATERAL_CANDIDATES)];
+      funds.clear();
+      for (const utxo of kept) funds.set(ref(utxo), utxo);
     }
     if (funds.size < 2) {
       throw new RegistryError("insufficient-funds", "Separate funding and ADA-only collateral outputs are required.");
@@ -236,6 +264,6 @@ export function createRegistry(script: RegistryScript, provider: RegistryProvide
       const record = await lookup(hex(invoiceKey, 32, "Invoice key"));
       return record ? toRegistryEntry(record) : null;
     }),
-    listEvents: afterSlot => listRegistryEvents(script, provider, afterSlot),
+    listEvents: afterSlot => listRegistryEvents(script, provider, afterSlot, reconstructed),
   };
 }

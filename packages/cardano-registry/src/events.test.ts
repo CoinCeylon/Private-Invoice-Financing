@@ -185,7 +185,7 @@ test("listEvents rejects malformed evidence and broken predecessor continuity", 
   await assert.rejects(createRegistry(script, missing).listEvents(), { code: "submit-failed" });
 });
 
-test("external batches preserve distinct kinds and reject frozen replay-identity collisions", async () => {
+test("external batches preserve distinct kinds and leave out frozen replay-identity collisions", async () => {
   const otherDatum = otherRegistered.datum;
   const amendedOutput = { ...amended.output, input: { txHash: amended.txId, outputIndex: 0 } };
   const pledgedOtherDatum: RegistryDatum = { ...otherDatum, lender, state: "Pledged" };
@@ -215,7 +215,50 @@ test("external batches preserve distinct kinds and reject frozen replay-identity
     hash: txHash, inputs: [historical(registered.output), historical(otherRegistered.output)],
     outputs: [historical(pledgedFirst), historical(pledgedOther)],
   } : readProvider([{ ...registered }, { ...otherRegistered }]).fetchTransactionIO!(txHash);
-  await assert.rejects(createRegistry(script, collisionProvider).listEvents(), { code: "submit-failed" });
+  // The colliding batch is left out instead of failing the scan for every invoice (it was a permanent halt of the
+  // indexer); the registrations before it are still returned, and no two events share a (txId, kind).
+  const collided = await createRegistry(script, collisionProvider).listEvents();
+  assert.deepEqual(collided.map(event => event.kind), ["registered", "registered"]);
+  assert.ok(collided.every(event => event.txId !== amended.txId));
+});
+
+test("events descending from a left-out batch are left out too, others keep flowing", async () => {
+  const pledgedFirstDatum: RegistryDatum = { ...registered.datum, lender, state: "Pledged" };
+  const pledgedOtherDatum: RegistryDatum = { ...otherRegistered.datum, lender, state: "Pledged" };
+  const pledgedFirst = utxo(amended.txId, 0, script.address, registered.output.output.amount, encodeDatum(pledgedFirstDatum));
+  const pledgedOther = utxo(amended.txId, 1, script.address, otherRegistered.output.output.amount, encodeDatum(pledgedOtherDatum));
+  const collision: Evidence = { ...amended, source: undefined, outputs: [pledgedFirst, pledgedOther], redeemers: [
+    { index: 0, purpose: "spend", scriptHash: script.policyId, data: encodeSpend("pledge", lender) },
+    { index: 1, purpose: "spend", scriptHash: script.policyId, data: encodeSpend("pledge", lender) },
+  ] };
+  // A later close of one of the batch's outputs, and an unrelated registration after it.
+  const closedDatum: RegistryDatum = { ...pledgedFirstDatum, state: "Closed" };
+  const closeOutput = utxo(closedFromPledge.txId, 0, script.address, registered.output.output.amount, encodeDatum(closedDatum));
+  const close: Evidence = { ...closedFromPledge, source: undefined, outputs: [closeOutput] };
+  const third = await register("33".repeat(32), funding(50));
+  const provider = readProvider([{ ...registered }, { ...otherRegistered }, collision, close, { ...third }]);
+  const base = readProvider([{ ...registered }, { ...otherRegistered }, { ...third }]);
+  provider.fetchTransactionIO = async txHash => txHash === amended.txId
+    ? { hash: txHash, inputs: [historical(registered.output), historical(otherRegistered.output)],
+      outputs: [historical(pledgedFirst), historical(pledgedOther)] }
+    : txHash === closedFromPledge.txId
+      ? { hash: txHash, inputs: [historical(pledgedFirst)], outputs: [historical(closeOutput)] }
+      : base.fetchTransactionIO!(txHash);
+  const events = await createRegistry(script, provider).listEvents();
+  assert.deepEqual(events.map(event => [event.kind, event.invoiceKey]),
+    [["registered", registered.datum.invoiceKey], ["registered", otherRegistered.datum.invoiceKey], ["registered", "33".repeat(32)]]);
+});
+
+test("listEvents reuses reconstructed transactions across scans", async () => {
+  const provider = readProvider([{ ...registered }, { ...amended, source: registered }]);
+  const fetchTransaction = provider.fetchTransaction!.bind(provider);
+  let detailCalls = 0;
+  provider.fetchTransaction = async txHash => { detailCalls += 1; return fetchTransaction(txHash); };
+  const registry = createRegistry(script, provider);
+  assert.equal((await registry.listEvents()).length, 2);
+  assert.equal(detailCalls, 2);
+  assert.equal((await registry.listEvents(1_000)).length, 1, "afterSlot still filters");
+  assert.equal(detailCalls, 2, "the second scan fetched no transaction details");
 });
 
 test("duplicate invoice registrations remain independent historical lineages", async () => {
