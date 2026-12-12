@@ -30,6 +30,28 @@ so Phase 7.2 live planning was not run. Next, the developer reviews, executes
 and verifies pledge, then separately approves, executes and verifies default.
 Closure, cancellation and concurrent pledge acceptance remain later work.
 
+## 12 Dec 2026 — Approval dashboards and login fixes
+
+Run with `CHAIN_MODE=fake` (set in `.env`; teammates are fixing the real-chain errors).
+
+- **Approvals:** buyers and lenders now register `PENDING` like suppliers, so a manager or admin approves every
+  organization account. Managers and admins see an Approvals tab with approve, reject and "Approve all", plus
+  `POST /management/accounts/approve-pending`. Reason: a buyer's approval registers invoices on Cardano and a lender's
+  payout details end up in payment instructions, so both are worth a human check. **Decision:** management does not
+  approve or override invoices; that stays with the buyer (`docs/interfaces.md` step 3) and management never sees
+  offers, fees or documents (privacy rule). The Invoices tab is read only.
+- **Login fixes:** sign-out left the typed password, setup token, errors and notices in the form, kept the previous
+  user's cached data, and left the old URL. The sign-in page now remounts clean after every sign-out, mode switches
+  clear fields and messages, the query cache is cleared on sign-in and sign-out, and the status page and dashboard are
+  rendered by the route instead of inside `AuthPage`.
+- **Sign-out layout:** the workspace's dark theme stayed on the page after sign-out and mis-coloured the light-only sign-in screen. Sign-in, status and management screens now pin the light theme (`lib/use-light-theme.ts`; saved preference untouched) and sign-out scrolls to the top. Inferred from the CSS, not reproduced in a browser.
+- **Docker:** `apps/api/Dockerfile` has a `midnight` stage (Compact 0.36.1) that builds `proof-verifier`; it needs
+  network access and has not been built here (no Docker).
+- **Checked:** web typecheck and lint clean; API build clean; API tests 33 pass (3 new approval tests), the one
+  failure is the database-backed suite that needs Postgres and failed before this change too. Web has 5 failing tests
+  (mock-api second financing, buyer and supplier workflow) that fail identically without my changes. Not clicked
+  through in a browser. Existing databases keep their already-active buyers and lenders.
+
 ## Stage
 
 **Stage 1 (independent build).** Stage 0 interfaces were fixed on 28 Nov without a meeting: `docs/interfaces.md`. Roles were rearranged on 27 Nov:
@@ -41,8 +63,8 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 | Area | Owner | State |
 |---|---|---|
 | Dev environment | – | Done. Compose runs Postgres 16, Midnight proof server (6300) and the extraction service. Dev container pins all tools and keeps `node_modules` / `.venv` in Docker volumes. An optional `CLOUD_DATABASE_URL` overrides the local API/Prisma connection. `apps/api/Dockerfile` and `apps/web/Dockerfile` (Caddy) build; `docker compose --profile app up --build` runs the built app on http://localhost:8080. Versions table in the README. |
-| Frontend `apps/web` | P5 | Connected to the authenticated API. Login/register replaces role switching; organization account data is shown per session. Separate super admin and manager dashboards show application totals, workflow summaries, recent invoices, supplier approvals, and account controls; super admin can also create and restrict managers. Login story and animation remain visible across narrow and short viewports with page scrolling. No live sample invoice or slip controls. |
-| Backend `apps/api` | P2 | Session auth and role authorization added. No runtime seed; account-created organizations, supplier approval gate, Manager restrictions, Admin manager creation, organization-scoped finance routes, and encrypted lender payout details. Restricted management summary aggregates accounts, organizations, invoices, payments, offers, documents, and recent activity. Finance endpoints require an authenticated role-matching session. Database connection and migration errors now return actionable 503 messages. See `apps/api/README.md`. |
+| Frontend `apps/web` | P5 | Connected to the authenticated API. Login/register replaces role switching; organization account data is shown per session. Super admin and manager dashboards have tabs (Overview, Approvals, Accounts, Invoices; Managers for admin): approve or reject any pending account, approve all at once, restrict or restore, filter by role; admin also creates and restricts managers. Login story and animation remain visible across narrow and short viewports with page scrolling. No live sample invoice or slip controls. |
+| Backend `apps/api` | P2 | Session auth and role authorization added. No runtime seed; account-created organizations, approval gate for every organization role (supplier, buyer, lender register pending), Manager restrictions, Admin manager creation, organization-scoped finance routes, and encrypted lender payout details. Restricted management summary aggregates accounts, organizations, invoices, payments, offers, documents, and recent activity. Finance endpoints require an authenticated role-matching session. Database connection and migration errors now return actionable 503 messages. See `apps/api/README.md`. |
 | Shared `packages/shared` | P2 | Stage 0 interfaces in place: money, status codes and `actionRules`, commitment format, `CardanoRegistry`, `MinimumValueProver`, extraction types, HTTP routes. `FakeRegistry` and `FakeProver` in `@invoice-veil/shared/fakes` pass the acceptance scenario and drive the API in fake mode. Used by the web app (`routes`, money types). No test runner in the package itself; the API tests cover the fakes. |
 | AI `services/extraction` | P1 | Working. FastAPI with `/extract/invoice`, `/check/invoice`, `/extract/slip`; deskewing; 26 tests; 10 fictional samples with truth files; `metrics.json` shows 100% field accuracy on those samples. `/extract/slip` already matches a slip against a payment instruction. Harder samples and the LKR 150,000 vs 120,000 demo case still to do. |
 | Cardano `contracts/cardano` | P3 | Not started (folder does not exist yet). No preprod wallets or spike recorded. |
@@ -53,6 +75,7 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 
 ## Next up
 
+- Open the new dashboards in a browser with a manager and an admin account; fix the 5 failing web tests (mock-api and workflow suites).
 - Local account setup: create the first admin account through the login page using the configured bootstrap token. The user confirmed the Neon URL belongs to `my-neon-project` / `production`; all five migrations are applied and API health reports the database connected.
 
 - Everyone: read your section of `docs/interfaces.md`, raise problems with P1 by 29 Nov.
