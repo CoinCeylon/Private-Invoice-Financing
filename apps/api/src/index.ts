@@ -1,6 +1,6 @@
 import "./env.js";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { createApp } from "./app.js";
+import { createApp, parseTrustProxy } from "./app.js";
 import { createChainServices, createUnavailableChain, parseChainMode } from "./chain.js";
 import { createExtractionClient } from "./extraction.js";
 import { PrismaClient } from "./generated/prisma/client.js";
@@ -43,6 +43,6 @@ if (!chain.unavailableReason) setInterval(() => {
 }, indexerIntervalMs).unref();
 
 const port = Number(process.env.PORT ?? 4000);
-createApp(services, { extractionUrl }).listen(port, () => {
+createApp(services, { extractionUrl, trustProxy: parseTrustProxy(process.env.TRUST_PROXY) }).listen(port, () => {
   console.log(`API listening on http://localhost:${port} (CHAIN_MODE=${mode})`);
 });

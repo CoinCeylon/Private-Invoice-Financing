@@ -48,6 +48,9 @@
       CLOUD_DATABASE_URL: "${CLOUD_DATABASE_URL:?Set CLOUD_DATABASE_URL in the private .env}"
       CLOUD_DATABASE_DIRECT_URL: "${CLOUD_DATABASE_DIRECT_URL:-}"
       EXTRACTION_URL: http://extraction:8000
+      # The API publishes no port and is reached only through the web (Caddy) proxy: trust that one hop
+      # so the sign-in limiter sees each client's address instead of Caddy's.
+      TRUST_PROXY: "1"
       CHAIN_MODE: "${CHAIN_MODE:-fake}"
       ADMIN_BOOTSTRAP_TOKEN: "${ADMIN_BOOTSTRAP_TOKEN:-}"
       BANK_DETAILS_ENCRYPTION_KEY: "${BANK_DETAILS_ENCRYPTION_KEY:-}"

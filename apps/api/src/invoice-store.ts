@@ -3,9 +3,8 @@
 import { isCurrency, listingStatusCodes, statusLabels } from "@invoice-veil/shared";
 import type { Currency, InvoiceExtraction, StatusCode } from "@invoice-veil/shared";
 import type { LenderRole, ProofStage, ReviewField, Role } from "./contract.js";
-import { isLenderRole } from "./contract.js";
 import { isoDay } from "./dates.js";
-import { demoOrganizations, roleForOrganization } from "./demo-organizations.js";
+import { demoOrganizations } from "./demo-organizations.js";
 import type { Prisma, PrismaClient } from "./generated/prisma/client.js";
 
 export type Db = PrismaClient | Prisma.TransactionClient;
@@ -144,9 +143,13 @@ function currency(value: string): Currency {
   throw new Error(`Unsupported currency: ${value}`);
 }
 
-function lenderRole(organizationId: string): LenderRole | null {
-  const role = roleForOrganization(organizationId);
-  return role && isLenderRole(role) ? role : organizationId as LenderRole;
+/**
+ * A lender is identified by its organization id everywhere (views, payment instructions, offer selection).
+ * The fixture organizations used to be mapped to "lender-a"/"lender-b" here, which made the views compare
+ * a role name with an organization id and hide the invoice from the selected lender.
+ */
+function lenderRole(organizationId: string): LenderRole {
+  return organizationId as LenderRole;
 }
 
 function slipResult(value: string | null): BuyerPaymentState["slip"]["result"] {

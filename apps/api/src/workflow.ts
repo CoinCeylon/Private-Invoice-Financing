@@ -309,11 +309,28 @@ async function saveVersion(
   });
 }
 
-/** The fields and salt that open `commitment`: from the approved record holding it, else from a version row. */
-async function committedFieldsOf(services: Services, commitment: string): Promise<Committed | null> {
+/**
+ * The supplier whose record registered `commitment` (the earliest approved record or saved version holding it),
+ * or null when no record here holds it, as for an entry registered outside this API.
+ */
+async function commitmentOwner(services: Services, commitment: string): Promise<string | null> {
+  const { prisma } = services;
+  const record = await prisma.invoice.findFirst({ where: { commitment }, orderBy: { createdAt: "asc" }, select: { supplierId: true } });
+  if (record) return record.supplierId;
+  const version = await prisma.invoiceVersion.findFirst({
+    where: { commitment }, orderBy: { createdAt: "asc" }, select: { invoice: { select: { supplierId: true } } },
+  });
+  return version?.invoice.supplierId ?? null;
+}
+
+/**
+ * The fields and salt that open `commitment`: from the approved record holding it, else from a version row.
+ * Only records of `supplierId` are read, so one supplier never takes over another supplier's committed fields.
+ */
+async function committedFieldsOf(services: Services, commitment: string, supplierId: string): Promise<Committed | null> {
   const { prisma } = services;
   const approved = await prisma.invoice.findFirst({
-    where: { commitment, salt: { not: null }, documentHash: { not: null }, dueDate: { not: null } },
+    where: { commitment, supplierId, salt: { not: null }, documentHash: { not: null }, dueDate: { not: null } },
     orderBy: { createdAt: "asc" },
   });
   if (approved?.salt && approved.documentHash && approved.dueDate && isCurrency(approved.currency)) {
@@ -323,7 +340,7 @@ async function committedFieldsOf(services: Services, commitment: string): Promis
     };
   }
   // Saved before submitting, for an approval that failed between submitting and saving (see approve).
-  const version = await prisma.invoiceVersion.findFirst({ where: { commitment }, orderBy: { createdAt: "asc" } });
+  const version = await prisma.invoiceVersion.findFirst({ where: { commitment, invoice: { supplierId } }, orderBy: { createdAt: "asc" } });
   if (version?.salt && isCurrency(version.currency)) {
     return {
       amountMinor: version.amountMinor, currency: version.currency, dueDate: isoDay(version.dueDate),
@@ -338,11 +355,19 @@ async function committedFieldsOf(services: Services, commitment: string): Promis
  * entry and takes over the committed fields of the record that registered it, so it opens the same commitment:
  * it is the same invoice. A second pledge is then refused by the validator itself (docs/interfaces.md § 1).
  * The same path makes a retried approval safe after a failure between submitting and saving.
+ *
+ * Only the same supplier's invoice may be linked. The key has no supplier in it (docs/interfaces.md § 1), so another
+ * supplier's invoice with the same number for this buyer has the same key: linking it would copy that supplier's
+ * private amount, due date and salt onto this record. Such an approval is refused instead.
  */
 async function linkToEntry(
   services: Services, invoice: InvoiceState, entry: RegistryEntry, approved: Omit<Committed, "salt" | "commitment">,
 ): Promise<Registration> {
-  let committed = await committedFieldsOf(services, entry.commitment);
+  const owner = await commitmentOwner(services, entry.commitment);
+  requireThat(owner === null || owner === invoice.supplierId, () => wrongStatus(
+    "Another supplier has already registered this invoice number with this buyer. Check the invoice number.",
+  ));
+  let committed = await committedFieldsOf(services, entry.commitment, invoice.supplierId);
   if (!committed) {
     // Registered outside this API: keep this record's own fields. The lender's checks will not pass for it.
     const salt = randomHex32();
@@ -978,7 +1003,8 @@ export async function uploadInvoice(
   });
   requireThat(supplier && buyer, () => invalidInput("Choose an active buyer organization."));
   const uploaded = await readInvoice(services, file);
-  const orders = await prisma.purchaseOrder.findMany({ where: { buyerId }, select: { id: true, reference: true } });
+  // Only this supplier's orders with this buyer: the reference comes from the supplier's own file.
+  const orders = await prisma.purchaseOrder.findMany({ where: { buyerId, supplierId }, select: { id: true, reference: true } });
 
   for (let attempt = 1; ; attempt += 1) {
     const reference = await nextReference(services);

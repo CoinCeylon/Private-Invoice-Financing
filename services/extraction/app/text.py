@@ -17,10 +17,55 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_PAGES = 5
 MIN_TEXT_CHARS = 30  # a PDF page with less text than this is treated as a scan
+OCR_DPI = 300
+OCR_WIDTH = 1600  # narrower images are upscaled to this width for OCR
+MAX_OCR_SCALE = 4.0
+# Pixel budget for any decoded image or rendered page, before and after scaling.
+# An A4 page at 300 DPI is about 8.7 million pixels.
+MAX_PIXELS = 40_000_000
+MAX_ASPECT = 20  # long side / short side; invoices and slips are far below this
+IMAGE_FORMATS = ["PNG", "JPEG"]
+
+# Pillow's own decompression-bomb check, as a second line behind check_pixels.
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 
 class UnsupportedDocument(Exception):
     """The file is not a PDF or an image we can read."""
+
+
+class DocumentTooLarge(UnsupportedDocument):
+    """The image or page would need more pixels than the service allows."""
+
+
+def check_pixels(width: float, height: float) -> None:
+    """Refuse dimensions that would decode or render into an oversized bitmap."""
+    if width < 1 or height < 1:
+        raise UnsupportedDocument("The document has an empty page or image.")
+    if width * height > MAX_PIXELS or max(width, height) / min(width, height) > MAX_ASPECT:
+        raise DocumentTooLarge("The page or image is too large to read. Upload a normal-sized scan.")
+
+
+def open_image(data: bytes) -> Image.Image:
+    """Open a PNG or JPEG upload, checking its size from the header before decoding."""
+    try:
+        image = Image.open(io.BytesIO(data), formats=IMAGE_FORMATS)
+        check_pixels(*image.size)
+        image.load()
+    except DocumentTooLarge:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise DocumentTooLarge("The page or image is too large to read. Upload a normal-sized scan.") from exc
+    except (UnidentifiedImageError, OSError) as exc:
+        raise UnsupportedDocument("Upload a PDF, PNG or JPEG file.") from exc
+    return image
+
+
+def render_page(page: "pdfplumber.page.Page", dpi: int) -> Image.Image:
+    """Rasterise a PDF page after checking that the bitmap stays within budget."""
+    scale = dpi / 72
+    check_pixels(float(page.width) * scale, float(page.height) * scale)
+    return page.to_image(resolution=dpi).original
 
 
 @dataclass
@@ -58,10 +103,13 @@ def _skew_angle(image: Image.Image, max_angle: float = 6.0, step: float = 0.5) -
 
 
 def _prepare(image: Image.Image) -> Image.Image:
+    check_pixels(*image.size)
     image = ImageOps.exif_transpose(image).convert("L")
-    if image.width < 1600:  # small images OCR badly; upscale
-        scale = 1600 / image.width
-        image = image.resize((1600, int(image.height * scale)), Image.Resampling.LANCZOS)
+    if image.width < OCR_WIDTH:  # small images OCR badly; upscale, within limits
+        scale = min(OCR_WIDTH / image.width, MAX_OCR_SCALE)
+        size = (round(image.width * scale), round(image.height * scale))
+        check_pixels(*size)
+        image = image.resize(size, Image.Resampling.LANCZOS)
     image = ImageOps.autocontrast(image)
     angle = _skew_angle(image)
     if abs(angle) >= 0.5:  # straighten tilted phone photos and scans
@@ -92,12 +140,7 @@ def ocr_image(image: Image.Image) -> tuple[str, float | None]:
 def read_document(data: bytes) -> DocumentText:
     if data[:5] == b"%PDF-":
         return _read_pdf(data)
-    try:
-        image = Image.open(io.BytesIO(data))
-        image.load()
-    except (UnidentifiedImageError, OSError) as exc:
-        raise UnsupportedDocument("Upload a PDF, PNG or JPEG file.") from exc
-    text, conf = ocr_image(image)
+    text, conf = ocr_image(open_image(data))
     return DocumentText(_normalize(text), "ocr", 1, conf)
 
 
@@ -113,7 +156,7 @@ def _read_pdf(data: bytes) -> DocumentText:
                 texts.append(page_text)
                 used_text_layer = True
             else:
-                text, conf = ocr_image(page.to_image(resolution=300).original)
+                text, conf = ocr_image(render_page(page, OCR_DPI))
                 texts.append(text)
                 used_ocr = True
                 if conf is not None:

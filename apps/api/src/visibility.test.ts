@@ -8,7 +8,7 @@ import { documentKinds } from "@invoice-veil/shared";
 import type { InvoiceDetail, LenderInvoice, QuoteTerms, Role } from "./contract.js";
 import { isoDay } from "./dates.js";
 import { skipWithoutDatabase } from "./testing/database.js";
-import { startHarness } from "./testing/harness.js";
+import { fixtureLender, fixturePaymentReference, startHarness } from "./testing/harness.js";
 import type { Harness } from "./testing/harness.js";
 
 const lkr = (minorUnits: number) => ({ minorUnits, currency: "LKR" as const });
@@ -18,7 +18,7 @@ const offerB: QuoteTerms = { advanceBps: 7012, feeBps: 311, recourseBps: 5021 };
 const feeOrOffer = /feeBps|advanceBps|recourseBps|offers received|offer selected/i;
 const offerTermsOfA = /"advanceBps":7531|"feeBps":247|"recourseBps":4973/;
 const offerTermsOfB = /"advanceBps":7012|"feeBps":311|"recourseBps":5021/;
-const privateDetails = /"minorUnits":12000000|"minorUnits":15000000|Gampaha|GP-PRIVATE-1|0042 0000 6901/;
+const privateDetails = /"minorUnits":12000000|"minorUnits":15000000|Supplier test fixture|GP-PRIVATE-1|0042 0000 6901/;
 
 describe("what each role can see", { skip: skipWithoutDatabase }, () => {
   let h: Harness;
@@ -87,8 +87,8 @@ describe("what each role can see", { skip: skipWithoutDatabase }, () => {
 
     const a = await h.detail("lender-a", id) as LenderInvoice;
     const b = await h.detail("lender-b", id) as LenderInvoice;
-    assert.deepEqual(a.ownOffer, { lender: "lender-a", ...offerA });
-    assert.deepEqual(b.ownOffer, { lender: "lender-b", ...offerB });
+    assert.deepEqual(a.ownOffer, { ...fixtureLender("lender-a"), ...offerA });
+    assert.deepEqual(b.ownOffer, { ...fixtureLender("lender-b"), ...offerB });
     assert.doesNotMatch(await everything("lender-b"), offerTermsOfA);
     assert.doesNotMatch(await everything("lender-a"), offerTermsOfB);
 
@@ -101,9 +101,9 @@ describe("what each role can see", { skip: skipWithoutDatabase }, () => {
 
     const a = await h.detail("lender-a", id) as LenderInvoice;
     assert.deepEqual(a.amount, { visibility: "visible", money: lkr(12_000_000) });
-    assert.equal(a.supplier, "Gampaha Packaging");
+    assert.equal(a.supplier, "Supplier test fixture");
     assert.ok(a.financing);
-    assert.equal(a.financing.documents.invoice.fields.invoiceNumber, `GP-${id.slice(-4)}`);
+    assert.equal(a.financing.documents.invoice.fields.invoiceNumber, h.extraction.invoiceNumber);
     assert.equal((await h.get("lender-a", `/invoices/${id}/documents/invoice`)).status, 200);
 
     const b = await h.detail("lender-b", id) as LenderInvoice;
@@ -127,10 +127,10 @@ describe("what each role can see", { skip: skipWithoutDatabase }, () => {
     await h.must("lender-a", id, { type: "sign-pledge" });
     await h.must("lender-a", id, { type: "send-advance" });
     await h.must("buyer", id, { type: "instruct-payment" });
-    await h.must("buyer", id, { type: "upload-slip", source: { kind: "demo", matches: true } });
+    assert.equal((await h.uploadSlip(id, "transfer-matched.pdf")).status, 204);
 
     const a = await h.detail("lender-a", id) as LenderInvoice;
-    assert.equal(a.financing?.payment?.lender, "Lender A");
+    assert.equal(a.financing?.payment?.lender, fixtureLender("lender-a").lenderName);
     assert.equal(a.financing?.slip?.result, "match");
     assert.equal((await h.get("lender-a", `/invoices/${id}/documents/slip`)).status, 200);
     assert.equal((await h.get("buyer", `/invoices/${id}/documents/slip`)).status, 200);
@@ -140,7 +140,7 @@ describe("what each role can see", { skip: skipWithoutDatabase }, () => {
     assert.equal(b.provenMinimum, null, "pledged to another lender: no longer verified for Lender B");
     const seenByB = await everything("lender-b");
     assert.doesNotMatch(seenByB, privateDetails);
-    assert.ok(!seenByB.includes(`INV-${id.slice(-4)}-01`) && !seenByB.includes("transfer-matched"), "no payment details");
+    assert.ok(!seenByB.includes(fixturePaymentReference(id, "lender-a")) && !seenByB.includes("transfer-matched"), "no payment details");
 
     const buyer = await h.detail("buyer", id);
     assert.doesNotMatch(JSON.stringify(buyer), feeOrOffer);

@@ -79,12 +79,15 @@ export async function buyerTrackRecord(db: Db, buyerId: string): Promise<BuyerTr
   };
 }
 
-/** Gathers the chain checks and track records a set of views needs. `openings`: run the opening check too. */
+/**
+ * Gathers the chain checks and track records a set of views needs. `openings`: run the opening check too, for
+ * the selected lender identified by `organizationId` (the signed-in account's organization).
+ */
 export async function viewContext(
   services: { prisma: Db; chain: ChainServices },
   role: Role,
   invoices: InvoiceState[],
-  { openings = false }: { openings?: boolean } = {},
+  { openings = false, organizationId }: { openings?: boolean; organizationId?: string } = {},
 ): Promise<ViewContext> {
   const context = { trackRecords: new Map<string, BuyerTrackRecord>(), verifiedProofs: new Set<string>(), openedCommitments: new Set<string>() };
   if (!isLenderRole(role)) return context;
@@ -95,7 +98,7 @@ export async function viewContext(
     ...invoices.map(async (invoice) => {
       if (await proofVerifiedFor(services.chain, invoice, role)) context.verifiedProofs.add(invoice.id);
     }),
-    ...invoices.filter((invoice) => openings && isSelectedLender(role, invoice) && canReadAmount(role, invoice))
+    ...invoices.filter((invoice) => openings && isSelectedLender(role, invoice, organizationId) && canReadAmount(role, invoice, organizationId))
       .map(async (invoice) => {
         if (await commitmentOpens(services.chain, services.prisma, invoice)) context.openedCommitments.add(invoice.id);
       }),

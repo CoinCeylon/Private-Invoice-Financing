@@ -38,12 +38,67 @@ function param(req: Request, name: string): string {
 export interface AppOptions {
   /** Enables the `POST /extract/invoice` pass-through to the extraction service. */
   extractionUrl?: string;
+  /**
+   * Express "trust proxy" setting, so `req.ip` is the real client behind the web proxy (Caddy).
+   * Set it only when the API is reachable through that proxy alone (`TRUST_PROXY=1` in Compose).
+   */
+  trustProxy?: boolean | number | string;
+}
+
+/** Parses `TRUST_PROXY`: a hop count, `true`/`false`, or an Express address list such as `loopback`. */
+export function parseTrustProxy(value: string | undefined): boolean | number | string | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d+$/.test(text)) return Number(text);
+  if (text === "true" || text === "false") return text === "true";
+  return text;
+}
+
+interface AttemptWindow { count: number; resetAt: number }
+
+/**
+ * Counts attempts per key in a fixed window. An attempt is reserved before the slow check runs,
+ * so concurrent requests cannot all pass the limit before any of them is counted.
+ */
+export function attemptLimiter(maxAttempts: number, windowMs: number) {
+  const windows = new Map<string, AttemptWindow>();
+  return {
+    reserve(keys: string[], now = Date.now()): boolean {
+      for (const [key, window] of windows) if (window.resetAt <= now) windows.delete(key);
+      if (keys.some(key => (windows.get(key)?.count ?? 0) >= maxAttempts)) return false;
+      for (const key of keys) {
+        const window = windows.get(key) ?? { count: 0, resetAt: now + windowMs };
+        window.count += 1;
+        windows.set(key, window);
+      }
+      return true;
+    },
+    release(keys: string[]): void {
+      for (const key of keys) {
+        const window = windows.get(key);
+        if (window && --window.count <= 0) windows.delete(key);
+      }
+    },
+    clear(keys: string[]): void {
+      for (const key of keys) windows.delete(key);
+    },
+  };
+}
+
+function clientKey(req: Request): string {
+  return `ip:${req.ip ?? "unknown-client"}`;
+}
+
+function emailKey(body: unknown): string | null {
+  const email = (body as { email?: unknown } | undefined)?.email;
+  return typeof email === "string" && email.trim() ? `email:${email.trim().toLowerCase()}` : null;
 }
 
 export function createApp(services: Services, options: AppOptions = {}): express.Express {
   const { prisma } = services;
   const app = express();
   app.disable("x-powered-by");
+  if (options.trustProxy !== undefined) app.set("trust proxy", options.trustProxy);
   app.use(express.json());
 
   app.get("/health", async (_req, res) => {
@@ -78,29 +133,30 @@ export function createApp(services: Services, options: AppOptions = {}): express
     });
   });
 
+  // Every registration attempt counts, successful or not: each one costs a password hash.
+  const registrations = attemptLimiter(20, 60 * 60_000);
   app.post("/auth/register", async (req, res) => {
+    if (!registrations.reserve([clientKey(req)])) {
+      res.status(429).json({ error: "Too many sign-up attempts. Try again later.", code: "forbidden" });
+      return;
+    }
     const account = await registerAccount(prisma, req.body, res);
     res.status(account.status === "PENDING" ? 202 : 201).json({ account, pendingApproval: account.status === "PENDING" });
   });
-  const loginFailures = new Map<string, { count: number; resetAt: number }>();
+  // Failed sign-ins are limited per client and per account. The attempt is reserved before the
+  // password check and released only when it succeeds.
+  const loginAttempts = attemptLimiter(10, 15 * 60_000);
   app.post("/auth/login", async (req, res) => {
-    const now = Date.now();
-    const key = req.ip ?? "unknown-client";
-    const previous = loginFailures.get(key);
-    if (previous && previous.resetAt > now && previous.count >= 10) {
+    const email = emailKey(req.body);
+    const keys = email ? [clientKey(req), email] : [clientKey(req)];
+    if (!loginAttempts.reserve(keys)) {
       res.status(429).json({ error: "Too many sign-in attempts. Try again in 15 minutes.", code: "forbidden" });
       return;
     }
-    try {
-      const account = await login(prisma, req.body, res);
-      loginFailures.delete(key);
-      res.json({ account });
-    } catch (error) {
-      const current = previous && previous.resetAt > now ? previous : { count: 0, resetAt: now + 15 * 60_000 };
-      loginFailures.set(key, { count: current.count + 1, resetAt: current.resetAt });
-      for (const [client, limit] of loginFailures) if (limit.resetAt <= now) loginFailures.delete(client);
-      throw error;
-    }
+    const account = await login(prisma, req.body, res);
+    loginAttempts.release(keys);
+    if (email) loginAttempts.clear([email]);
+    res.json({ account });
   });
   app.post("/auth/logout", async (req, res) => { await logout(prisma, req, res); res.status(204).end(); });
   app.post("/auth/bootstrap-admin", async (req, res) => {
@@ -184,7 +240,7 @@ export function createApp(services: Services, options: AppOptions = {}): express
     const account = await requireAccount(prisma, req);
     const invoice = await loadInvoice(prisma, param(req, "id"));
     if (!invoice || !canView(role, invoice, account.organizationId ?? undefined)) throw notFound();
-    res.json(project(role, invoice, await viewContext(services, role, [invoice], { openings: true }), account.organizationId ?? undefined));
+    res.json(project(role, invoice, await viewContext(services, role, [invoice], { openings: true, organizationId: account.organizationId ?? undefined }), account.organizationId ?? undefined));
   });
 
   app.delete("/invoices/:id", async (req, res) => {
