@@ -44,13 +44,43 @@ services:
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     environment:
-      DATABASE_URL: "postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      DATABASE_URL: "postgresql://neondb_owner:npg_U0kEJ5jvcgFr@ep-hidden-leaf-bk62rj6b-pooler.c-2.ap-southeast-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
       CLOUD_DATABASE_URL: "${CLOUD_DATABASE_URL:-}"
       CLOUD_DATABASE_DIRECT_URL: "${CLOUD_DATABASE_DIRECT_URL:-}"
       EXTRACTION_URL: http://extraction:8000
       CHAIN_MODE: "${CHAIN_MODE:-fake}"
       ADMIN_BOOTSTRAP_TOKEN: "${ADMIN_BOOTSTRAP_TOKEN:-}"
       BANK_DETAILS_ENCRYPTION_KEY: "${BANK_DETAILS_ENCRYPTION_KEY:-}"
+
+        # Cardano configuration
+      CARDANO_NETWORK: "${CARDANO_NETWORK:-preprod}"
+      CARDANO_PROVIDER: "${CARDANO_PROVIDER:-demeter}"
+      CARDANO_EVALUATOR: "${CARDANO_EVALUATOR:-ogmios}"
+
+      DEMETER_BASE_URL: "${DEMETER_BASE_URL:-https://cardano-preprod.blockfrost-m1.demeter.run/api/v0}"
+      DEMETER_API_KEY: "${DEMETER_API_KEY:-}"
+
+      OGMIOS_URL: "${OGMIOS_URL:-https://cardano-preprod-v7.ogmios-m1.dmtr.host}"
+      OGMIOS_API_KEY: "${OGMIOS_API_KEY:-}"
+
+      BLOCKFROST_PROJECT_ID: "${BLOCKFROST_PROJECT_ID:-}"
+
+      # Cardano demo wallets
+      CARDANO_SUPPLIER_MNEMONIC: "${CARDANO_SUPPLIER_MNEMONIC:-}"
+      CARDANO_BUYER_MNEMONIC: "${CARDANO_BUYER_MNEMONIC:-}"
+      CARDANO_LENDER_A_MNEMONIC: "${CARDANO_LENDER_A_MNEMONIC:-}"
+      CARDANO_LENDER_B_MNEMONIC: "${CARDANO_LENDER_B_MNEMONIC:-}"
+
+      CARDANO_LIVE_TEST: "${CARDANO_LIVE_TEST:-false}"
+      CARDANO_CONFIRMATION_TIMEOUT_MS: "${CARDANO_CONFIRMATION_TIMEOUT_MS:-120000}"
+
+      # Midnight configuration
+      MIDNIGHT_PROOF_SERVER_URL: http://proof-server:6300
+      MIDNIGHT_INDEXER_URL: "${MIDNIGHT_INDEXER_URL:-}"
+      MIDNIGHT_NODE_URL: "${MIDNIGHT_NODE_URL:-}"
+      MIDNIGHT_CONTRACT_ADDRESS: "${MIDNIGHT_CONTRACT_ADDRESS:-}"
+      MIDNIGHT_WALLET_SEED: "${MIDNIGHT_WALLET_SEED:-}"
+
     depends_on:
       postgres:
         condition: service_healthy
