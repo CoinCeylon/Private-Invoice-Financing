@@ -1,8 +1,14 @@
 # Invoice-Veil
 
-Private invoice financing on Cardano and Midnight. Lenders compete for an invoice without seeing it, and only the chosen lender gets the documents.
+Private invoice financing on Cardano and Midnight. Lenders compete for an invoice without seeing it, only the
+chosen lender gets the documents, and the same invoice can never be financed twice.
 
-> Our project for **UniHack 2026**.
+**UniHack 2026** · Digital Finance & Real-World Assets · Cardano + Midnight · Apache 2.0
+
+- **Demo video (2–4 min):** _link to be added_ <!-- TODO: add the video URL before submitting -->
+- **Project document:** [`docs/PROJECT.md`](docs/PROJECT.md): users, architecture, privacy model, business model, evidence and limits
+
+All companies, people and invoices in this repository are fictional. Both blockchains are test networks.
 
 ## The idea in 3 lines
 
@@ -12,64 +18,72 @@ Private invoice financing on Cardano and Midnight. Lenders compete for an invoic
 
 ---
 
+## Who it is for
+
+| User | Their problem today | What Invoice-Veil gives them |
+| --- | --- | --- |
+| **Suppliers**: small manufacturers, exporters and distributors (Sri Lanka first) paid on 30–90 day terms | Need cash now; to compare lenders they must show every lender their customers and prices | Competing offers from lenders who never see the invoice, and cash before the due date |
+| **Lenders**: banks, finance companies, fintechs | Cannot see whether another lender already financed the invoice; check every document by hand | A buyer-confirmed invoice, a proof of its minimum value, and a public record that nobody else holds it |
+| **Buyers**: larger companies that receive many invoices | Asked by email to "pay the lender instead", with no way to verify it | One screen to approve an invoice; the payee comes from a public record, not an email |
+
+These groups and their motivations are our working assumptions. We have prepared an
+[interview guide](research/interview-guide.md) but have not yet interviewed real users.
+
+---
+
 ## The problem
 
 A small company (the **supplier**) sells boxes to a supermarket (the **buyer**).
 
 The supermarket says: _"I will pay you LKR 120,000 in 45 days."_
 
-But the supplier needs money **now** to pay workers and buy materials.
-
-So the supplier goes to a **lender** (a bank or finance company). The lender:
-
-- gives money **now** (for example LKR 90,000)
-- gets paid back **later** by the supermarket
-- keeps a small **fee** for this service
-
+But the supplier needs money **now** to pay workers and buy materials. So it goes to a **lender**, who gives
+money now (for example LKR 90,000), gets paid back later by the supermarket and keeps a small **fee**.
 This is called **invoice financing**.
 
-### Two big problems
+**Problem 1: Privacy.** To find the best price, the supplier must send the invoice to many lenders. Then
+everyone sees private business details: prices, items and customers.
 
-**Problem 1: Privacy.**
-To find the best price, the supplier must send the invoice to many lenders. Then everyone sees private business details: prices, items and customers.
-
-**Problem 2: Cheating.**
-A dishonest supplier can take the **same invoice** to two lenders and get money **twice**.
-This is a real problem. In 2025, a big US company called **First Brands** went bankrupt. People claim that some of its invoices were financed more than once.
+**Problem 2: Cheating.** A dishonest supplier can take the **same invoice** to two lenders and get money
+**twice**. In 2025 the US auto-parts group **First Brands** collapsed, and some of its receivables were
+reported to have been financed more than once.
 
 ---
 
-## Our solution
+## How it works
 
 | Step | Who               | What happens                                                                              |
 | ---- | ----------------- | ----------------------------------------------------------------------------------------- |
 | 1    | Supplier          | Uploads the invoice. AI reads it.                                                         |
-| 2    | Buyer             | Checks the invoice and says "yes, this is real".                                          |
+| 2    | Buyer             | Checks the invoice against its order and receipt and says "yes, this is real".            |
 | 3    | Supplier          | **Midnight** proves "this invoice is at least LKR 100,000". The real amount stays secret. |
-| 4    | Lenders           | See the proof and send offers. They do **not** see the invoice.                           |
+| 4    | Lenders           | See the proof and send sealed offers. They do **not** see the invoice or each other's offers. |
 | 5    | Supplier          | Picks the best offer. **Only that lender** sees the full invoice.                         |
-| 6    | Supplier + Lender | **Cardano** records the selected lender for the invoice.                                 |
-| 7    | Supplier          | A second financing attempt is rejected by the invoice registry.                         |
-| 8    | Buyer             | Pays **only the recorded lender** shown by Cardano.                                      |
+| 6    | Supplier + Lender | **Cardano** records the selected lender for the invoice.                                  |
+| 7    | Anyone            | A second financing attempt is rejected by the Cardano registry contract.                  |
+| 8    | Buyer             | Pays **only the recorded lender** shown by Cardano, and uploads the bank slip.            |
+
+The full walkthrough, including default and cancellation, is in [`docs/PROJECT.md`](docs/PROJECT.md#3-how-it-works-one-invoice-from-upload-to-close).
 
 ---
 
-## Why two blockchains?
+## Where blockchain and privacy add value
 
 ### Midnight: the secret keeper 🔒
 
-Midnight can **prove something is true without showing the details**.
-This is called a **zero-knowledge proof**.
+Midnight can **prove something is true without showing the details**. This is called a **zero-knowledge proof**.
 
 > It's like proving you are over 18 **without** showing your birthday.
 
-**In our app:** Midnight proves _"this invoice is at least LKR 100,000"_.
-The real amount (LKR 120,000) stays hidden.
-Lenders trust this proof and send offers without seeing the invoice.
+**In our app:** Midnight proves _"this invoice is at least LKR 100,000"_. The real amount (LKR 120,000) stays
+hidden. Lenders trust this proof and quote without seeing the invoice. The proof is tied to a commitment (a hash
+of the invoice fields and a secret salt), so the chosen lender can later check that the documents it receives
+are exactly the ones that were proven.
 
 ### Cardano: the public notice board 📋
 
-Cardano keeps a **shared record that nobody can secretly change**.
+Cardano keeps a **shared record that nobody can secretly change**. A database run by one lender, or by us,
+would ask everyone else to trust its operator; a public chain does not.
 
 **In our app:** Cardano keeps a list of invoices. Each invoice has a status:
 
@@ -77,15 +91,58 @@ Cardano keeps a **shared record that nobody can secretly change**.
 | ------------- | ---------------------------------------------------- |
 | **Available** | No lender has it yet.                                |
 | **Pledged**   | One lender owns it now.                              |
+| **Defaulted** | The buyer did not pay; the lender's recourse terms apply. |
 | **Closed**    | It is paid and finished. It can never be used again. |
 | **Cancelled** | It was stopped before any lender took it.            |
 
-**The strict rule:** an invoice can become "Pledged" **only once**.
-A second try fails, and the buyer looks at this board to know whom to pay.
+**The strict rule:** an invoice can become "Pledged" **only once**. The Aiken smart contract itself refuses a
+second pledge, and the buyer reads this board to know whom to pay. Only hashes, key hashes and the status are
+public: no amounts, items or prices.
 
 ### In one line
 
 > **Midnight keeps the amount secret while lenders compete. Cardano makes sure only one lender wins, and the buyer pays that lender.**
+
+---
+
+## How it is sustained
+
+- **Lenders pay**, because they gain the most: fewer double-financing losses, cheaper document checks and a flow
+  of buyer-confirmed deals.
+- **Platform fee: 0.5% of the advance**, charged to the lender when a deal is funded (LKR 450 on the demo's
+  LKR 90,000 advance). The quote screen already shows it (`platformFeeBps = 50` in
+  [`apps/web/src/lib/offers.ts`](apps/web/src/lib/offers.ts)); the prototype does not collect it.
+- **Optional lender subscription** for deal flow, buyer track records and reporting (not built).
+- **Free for suppliers and buyers**, who bring the invoices and the approvals that make them financeable.
+- Running costs per invoice are three small Cardano transactions, one Midnight proof and some OCR compute.
+
+These prices are assumptions we still have to test with lenders. Adoption path (one lender with a few of its
+suppliers first, then a second lender) and the numbers behind it:
+[`docs/PROJECT.md`](docs/PROJECT.md#9-business-model-and-sustainability).
+
+---
+
+## What works today
+
+**Live on test networks**
+- Midnight Preview: minimum-value contract `45931a69…6ec27c79`; LKR 120,000 proven against the LKR 100,000
+  threshold (tx `001165f7…daba2b85e`) and USD 2,500 against the USD 1,000 threshold (tx `001e3a17…7f919c7ea`);
+  altered amounts and below-threshold invoices refused by the circuit. Full IDs in
+  [`contracts/midnight/deployments/`](contracts/midnight/deployments).
+- Cardano Preprod: registry policy `a0e5aa37dedff28124083196c03f060731bffab473ba1827febad78c`. Register, amend,
+  pledge, default, close, cancel and competing pledges (one wins, the other is refused) run live by the Cardano
+  developer with the lifecycle harness in [`packages/cardano-registry`](packages/cardano-registry/README.md).
+
+**Working locally**
+- The full workflow for supplier, buyer, lender, manager and admin in the web app, on the authenticated API,
+  with in-memory chains (`CHAIN_MODE=fake`) that follow the same interfaces and refusals as the real ones.
+- AI invoice and slip reading: 100% field accuracy on 10 **fictional** team-made samples.
+- Tests: API 75, Cardano library 109, Aiken 67 checks, extraction 33, web 36, all passing (13 Dec).
+
+**Not yet**
+- The integrated app on real chains end to end: the code is wired, but the server needs funded test wallets.
+- Interviews with real suppliers, buyers and lenders.
+- Payments happen off-platform (bank transfer); the app records them and checks the slip.
 
 ---
 
@@ -104,7 +161,7 @@ Invoices (read only); the admin also has Managers. Invoice approval stays with t
 is what registers the invoice on Cardano; management never sees offers, fees or documents.
 
 Each account signs in with its email and password. Organizations and invoices are created from account input; the
-database is no longer populated with sample companies or invoices. The first admin is created with a one-time
+database is not populated with sample companies or invoices. The first admin is created with a one-time
 `ADMIN_BOOTSTRAP_TOKEN`; see [API setup](apps/api/README.md).
 
 ---
@@ -166,40 +223,6 @@ research                  → interview notes (no real names)
 | **P3** | Cardano contract                                         |
 | **P4** | Midnight contract and proofs                             |
 | **P5** | Website, screens, user interviews, pitch and demo video  |
-
----
-
-## Current status (read this first, if you are a teammate or a coding agent)
-
-Updated 11 Dec 2026. The full state of every area is in `PROGRESS.md`; the plan is `TASKS.md`.
-This section covers **P5 (frontend and research)** on branch `p5-frontend`.
-
-**Done**
-- All Must screens on `apps/web/src/lib/mock-api.ts`: upload and extraction review, buyer approval, proof panel, sealed quotes, offer comparison with net cash, document disclosure, pledge signing, payment instructions, slip upload, lender confirmation, balance, close.
-- Invoice workflows use the authenticated API (`http-api.ts`).
-- Wallet button connects a CIP-30 wallet through Mesh `BrowserWallet` (read only: address and tADA balance).
-- Proof progress and chain entries come only from `InvoiceVeilApi` data. Mock USD minimum is 100,000 minor units (`MIN1K_USD_V1`).
-- Component tests for supplier, lender and buyer workflows (`*.test.tsx` next to each feature, helper in `apps/web/src/test/dom.ts`). Web: 36 tests; lint and build pass.
-- Fresh-clone run of this README (task closed; Docker timing waived): notes in `research/fresh-clone-notes.md`.
-
-**Not done**
-- **Interviews: task closed by the user with one simulated supplier interview; no real interview has been held.** Do not cite it as evidence or user research. Guide and template for real ones: `research/interview-guide.md`, `research/interviews/`.
-- Wallet connect not tried with a real Eternl or Lace extension on preprod.
-- Browser click-through of the sealed-offer, disclosure and rejection screens is still to do.
-- Demo script for the 3-minute video, pitch deck and revenue slide.
-- The pledge is signed by the lender only (`sign-pledge`); the supplier's selection stands in for their consent. Changing that touches a frozen interface and needs P1's OK.
-
-**Known problems**
-- `apps/web/package.json` (Mesh dependency) is not committed although the lockfile expects it, so `pnpm install --frozen-lockfile` fails on a fresh clone until it is.
-- `docker-compose.yml` has an uncommitted change that maps Postgres to host port 5433; the Ports table below says 5432.
-- The API does not build until `pnpm --filter api db:generate` has run (`src/generated/` is not committed).
-- `vite.config.ts` uses `strictPort`, so a second `pnpm --filter web dev` fails with "Port 5173 is already in use". Stop the first one. The browser app is configured to use the authenticated API.
-
-**Rules that matter when editing**
-- Follow `CLAUDE.md`. Never change `docs/interfaces.md` or the types in `packages/shared/src` without the user's OK. The web app talks to the backend only through `InvoiceVeilApi` in `apps/web/src/lib/api.ts`.
-- Money is integer minor units; rates are basis points. Fictional data only.
-- Never commit, push or open PRs; leave changes uncommitted for the user.
-- Component tests: use `withDom` and `fakeActions` from `apps/web/src/test/dom.ts`; Radix dialogs hang happy-dom, so mock `confirm-dialog` as the existing tests do.
 
 ---
 
@@ -351,9 +374,13 @@ If a page does not open, check the **Ports** tab in VS Code.
 
 ## More information
 
-- `TASKS.md`: day-by-day task list
-- `Private_Invoice_Financing_Project_and_Five_Person_Plan_Rev2.pdf`: the full plan
+- [`docs/PROJECT.md`](docs/PROJECT.md): the project document (users, architecture, privacy, business model, evidence, limits)
+- [`docs/interfaces.md`](docs/interfaces.md): the agreed module interfaces
+- Module guides: [API](apps/api/README.md), [Cardano registry](packages/cardano-registry/README.md),
+  [Cardano contract](contracts/cardano/README.md), [Midnight contract](contracts/midnight/README.md),
+  [Midnight proof library](packages/proof-verifier/README.md), [extraction service](services/extraction/README.md)
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): notes for the team; [`PROGRESS.md`](PROGRESS.md): current state; [`TASKS.md`](TASKS.md): the plan
 
 ## License
 
-Apache 2.0
+Apache 2.0, see [`LICENSE`](LICENSE).

@@ -3,7 +3,7 @@
 Where the project stands right now. `TASKS.md` is the plan; this file is the state.
 **Update it at the end of every work session** (what changed, what is next, what is blocked).
 
-Last updated: **12 Dec 2026**
+Last updated: **13 Dec 2026**
 
 ## P3 Phase 7.2 — pledge/default harness implemented; live acceptance pending
 
@@ -101,6 +101,8 @@ P5 frontend and research. Hand-off of every module is due **3 Dec, 11:59 PM**.
 - `Invoice-List-Slice-Nadil` (local and remote): older slice of the invoice list work; check whether it is already in `main` before deleting.
 
 ## Log
+
+- **13 Dec**: Submission documentation. README restructured for judges against the UniHack guidelines: who it is for, how it works, where blockchain and privacy add value, how it is sustained (0.5% lender platform fee, optional subscription, labelled as untested assumptions), and what works today with the Midnight Preview tx IDs and Cardano Preprod policy ID. New `docs/PROJECT.md` (full project document: users, walkthrough, architecture diagram, Cardano and Midnight design, privacy table, AI, business model, adoption path, security, evidence, limits). The README's internal "Current status" section moved to new `CONTRIBUTING.md`. **Still to do before submitting:** add the demo video URL (TODO marker at the top of the README). No code changed.
 
 - **12 Dec**: Full read-only security audit (security-audit skill, unit review + cross-unit, entry-point, dependency, parser, history, variant and chain passes) at commit `8b67b19`. 22 findings after second check: 1 high (super-admin email/password committed in `.env.example:85-87`, rotate it), 13 medium (cross-supplier data via shared `invoiceKey` and PO reference matching; extraction-service memory exhaustion from image/PDF sizes; login limiter one global bucket behind Caddy; registry duplicates/foreign entries trusted by approval and the indexer), 8 low. All 30 OSV advisories judged unreachable. No code changed. Report kept outside the repo (`~/security-audit-skill/invoice-veil/run-1/FINAL-REPORT.md`).
 
