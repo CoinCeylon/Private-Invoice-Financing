@@ -79,6 +79,7 @@ function AppShell({ role, account, onSignedOut }: AppShellProps) {
     setWallet({ status: 'connecting' })
     try {
       const { address, name, lovelace } = await connectWallet(choice)
+      await authApi.bindCardanoWallet(address)
       setWallet({ status: 'connected', address, label: name, balance: formatAda(lovelace) })
     } catch (error) {
       setWallet({ status: 'disconnected' })

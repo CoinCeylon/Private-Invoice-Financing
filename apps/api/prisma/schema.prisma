@@ -90,12 +90,38 @@ model UserAccount {
   organizationId String?       @map("organization_id")
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
+  /// CIP-30 wallet address bound to this account for browser-authorized Cardano signing.
+  cardanoAddress String?       @unique @map("cardano_address")
+  /// Payment verification-key hash derived from cardanoAddress; never accepted from the client.
+  cardanoKeyHash String?       @unique @map("cardano_key_hash")
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   sessions     AuthSession[]
+  cardanoSigningIntents CardanoSigningIntent[]
 
   @@index([role, status])
   @@map("user_accounts")
+}
+
+/// A short-lived unsigned Cardano transaction awaiting CIP-30 witness collection.
+model CardanoSigningIntent {
+  id              String    @id @default(uuid())
+  invoiceId       String    @map("invoice_id")
+  accountId       String    @map("account_id")
+  action          String
+  txId            String    @unique @map("tx_id")
+  txCbor          String    @db.Text @map("tx_cbor")
+  requiredSigners String[]  @map("required_signers")
+  metadata        Json
+  createdAt       DateTime  @default(now()) @map("created_at")
+  expiresAt       DateTime  @map("expires_at")
+  consumedAt      DateTime? @map("consumed_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  account UserAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, action, consumedAt])
+  @@map("cardano_signing_intents")
 }
 
 model AuthSession {
@@ -173,6 +199,7 @@ model Invoice {
   payments      Payment[]
   chainEvents   ChainEvent[]
   statusChanges InvoiceStatusChange[]
+  cardanoSigningIntents CardanoSigningIntent[]
 
   @@index([buyerId])
   @@index([invoiceKey])

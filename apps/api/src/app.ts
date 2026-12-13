@@ -2,11 +2,13 @@
 import express from "express";
 import type { Request } from "express";
 import { documentKinds, routes } from "@invoice-veil/shared";
+import { verifyCardanoProviderFromEnv } from "@invoice-veil/cardano-registry";
+import { midnightConfigFromEnv } from "@invoice-veil/proof-verifier";
 import { viewContext } from "./checks.js";
 import type { Role } from "./contract.js";
 import { isDemoRole } from "./demo-organizations.js";
 import {
-  accountForRequest, adminAccounts, approvePendingAccounts, bootstrapAdmin, clearAuthCookie, createManager, login, logout,
+  accountForRequest, adminAccounts, approvePendingAccounts, bindCardanoWallet, bootstrapAdmin, clearAuthCookie, createManager, login, logout,
   managementSummary, publicAccount, registerAccount, requireAccount, setAccountStatus,
 } from "./auth.js";
 import { errorHandler, forbidden, invalidInput, notFound, requireThat } from "./errors.js";
@@ -123,10 +125,33 @@ export function createApp(services: Services, options: AppOptions = {}): express
       } catch { extraction = "down"; }
     }
     const live = services.chain.mode === "real";
+    let cardano: "up" | "down" | "unknown" | "simulated" | "setup" = live ? "down" : "simulated";
+    let midnight: "up" | "down" | "unknown" | "simulated" | "setup" = live ? "down" : "simulated";
+    if (live && services.chain.unavailableReason) {
+      cardano = "setup";
+      midnight = "setup";
+    } else if (live) {
+      try {
+        const probe = await verifyCardanoProviderFromEnv();
+        cardano = probe.evaluatorSynchronized === false ? "down" : "up";
+      } catch { cardano = "down"; }
+      try {
+        const config = midnightConfigFromEnv();
+        const timeout = AbortSignal.timeout(2_500);
+        const results = await Promise.all([
+          fetch(config.proofServerUrl, { signal: timeout }),
+          fetch(config.indexerUrl, { signal: AbortSignal.timeout(2_500) }),
+          fetch(config.nodeUrl, { signal: AbortSignal.timeout(2_500) }),
+        ]);
+        // These services do not expose a shared health route. A 405 at the GraphQL or node root
+        // means the host is reachable and rejected only the probe method; 5xx is an outage.
+        midnight = results.every((response) => response.status < 500) ? "up" : "down";
+      } catch { midnight = "down"; }
+    }
     res.json({
       timestamp: new Date().toISOString(),
-      cardano: live ? (services.chain.unavailableReason ? "setup" : "unknown") : "simulated",
-      midnight: live ? (services.chain.unavailableReason ? "setup" : "unknown") : "simulated",
+      cardano,
+      midnight,
       gemini: extraction === "up" ? "up" : "down",
       chainMode: services.chain.mode,
       chainReason: services.chain.unavailableReason ?? null,
@@ -167,6 +192,10 @@ export function createApp(services: Services, options: AppOptions = {}): express
     const account = await accountForRequest(prisma, req);
     if (!account) { clearAuthCookie(res); res.status(401).json({ error: "Sign in to continue.", code: "forbidden" }); return; }
     res.json({ account: publicAccount(account) });
+  });
+  app.post("/auth/cardano-wallet", async (req, res) => {
+    const account = await requireAccount(prisma, req);
+    res.json({ account: await bindCardanoWallet(prisma, account, req.body) });
   });
   app.get("/organizations/buyers", async (req, res) => {
     const account = await requireAccount(prisma, req);

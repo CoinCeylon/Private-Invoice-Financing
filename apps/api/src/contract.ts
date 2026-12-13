@@ -179,20 +179,25 @@ export type InvoiceDetail = SupplierInvoice | BuyerInvoice | LenderInvoice;
 /** On the wire a slip upload carries no File: the bytes come as the multipart `file` field. */
 export type SlipSource = { kind: "upload" } | { kind: "demo"; matches: boolean };
 
+export interface CardanoAuthorization {
+  intentId: string;
+  witnessSets: string[];
+}
+
 export type InvoiceAction =
   | { type: "submit-for-review"; fields: InvoiceFields }
-  | { type: "approve"; amount: Money; acceptedTerms: boolean }
+  | { type: "approve"; amount: Money; acceptedTerms: boolean; cardano?: CardanoAuthorization }
   | { type: "generate-proof" }
   | { type: "list" }
   | { type: "quote"; terms: QuoteTerms }
   | { type: "select-offer"; lender: string }
-  | { type: "sign-pledge" }
+  | { type: "sign-pledge"; cardano?: CardanoAuthorization }
   | { type: "send-advance" }
   | { type: "instruct-payment" }
   | { type: "upload-slip"; source: SlipSource }
   | { type: "confirm-payment"; receipt: PaymentReceipt }
   | { type: "report-not-received" }
-  | { type: "send-balance" };
+  | { type: "send-balance"; cardano?: CardanoAuthorization };
 
 export function isLenderRole(role: Role): role is LenderRole {
   return role === "lender-a" || role === "lender-b";

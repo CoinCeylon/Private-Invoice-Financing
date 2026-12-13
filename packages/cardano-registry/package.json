@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "wallet:setup": "pnpm run build && node scripts/live.mjs setup",
+    "wallet:add-lender-b": "node scripts/add-lender-b.mjs",
     "wallet:readiness": "pnpm run build && node scripts/live.mjs readiness",
     "provider:verify": "pnpm run build && node scripts/live.mjs verify-provider",
     "provider:evaluate": "pnpm run build && node scripts/live.mjs evaluate-provider",

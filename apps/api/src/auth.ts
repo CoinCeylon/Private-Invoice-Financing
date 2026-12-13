@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt as sc
 import { promisify } from "node:util";
 import type { Request, Response } from "express";
 import type { AccountStatus, PrismaClient, UserAccount } from "./generated/prisma/client.js";
+import { paymentKeyHashFromAddress } from "@invoice-veil/cardano-registry";
 import { forbidden, invalidInput, notFound, requireThat } from "./errors.js";
 
 const scrypt = promisify(scryptCb);
@@ -18,8 +19,33 @@ export function publicAccount(account: AccountWithOrganization) {
     name: account.displayName,
     role: account.role,
     status: account.status,
+    cardanoAddress: account.cardanoAddress,
     organization: account.organization ? { id: account.organization.id, name: account.organization.name } : null,
   };
+}
+
+/** Bind one CIP-30 Preprod address to the signed-in organization account. */
+export async function bindCardanoWallet(prisma: PrismaClient, account: AccountWithOrganization, body: unknown) {
+  const address = body && typeof body === "object" && typeof (body as { address?: unknown }).address === "string"
+    ? (body as { address: string }).address.trim() : "";
+  if (!/^addr_test1[0-9a-z]+$/.test(address)) throw invalidInput("Connect a valid Cardano Preprod wallet address.");
+  let cardanoKeyHash: string;
+  try {
+    cardanoKeyHash = paymentKeyHashFromAddress(address);
+  } catch {
+    throw invalidInput("Connect a valid Shelley payment wallet on Cardano Preprod.");
+  }
+  try {
+    const updated = await prisma.userAccount.update({
+      where: { id: account.id }, data: { cardanoAddress: address, cardanoKeyHash }, include: { organization: true },
+    });
+    return publicAccount(updated);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+      throw invalidInput("That Cardano wallet is already bound to another account.");
+    }
+    throw error;
+  }
 }
 
 function cookieToken(req: Request): string | null {

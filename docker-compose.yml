@@ -51,7 +51,9 @@
       # The API publishes no port and is reached only through the web (Caddy) proxy: trust that one hop
       # so the sign-in limiter sees each client's address instead of Caddy's.
       TRUST_PROXY: "1"
-      CHAIN_MODE: "${CHAIN_MODE:-fake}"
+      # Production-style images must use the configured Cardano/Midnight services by default.
+      # Keep the development profile below explicitly fake for local work.
+      CHAIN_MODE: "${CHAIN_MODE:-real}"
       ADMIN_BOOTSTRAP_TOKEN: "${ADMIN_BOOTSTRAP_TOKEN:-}"
       BANK_DETAILS_ENCRYPTION_KEY: "${BANK_DETAILS_ENCRYPTION_KEY:-}"
 

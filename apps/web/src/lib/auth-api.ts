@@ -7,6 +7,7 @@ export interface Account {
   name: string
   role: AccountRole
   status: AccountStatus
+  cardanoAddress?: string | null
   organization: { id: string; name: string } | null
 }
 
@@ -46,6 +47,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const authApi = {
   me: () => request<{ account: Account }>('/auth/me'),
+  bindCardanoWallet: (address: string) => request<{ account: Account }>('/auth/cardano-wallet', {
+    method: 'POST', body: JSON.stringify({ address }),
+  }),
   buyers: () => request<{ buyers: Array<{ id: string; name: string }> }>('/organizations/buyers'),
   login: (email: string, password: string) => request<{ account: Account }>('/auth/login', {
     method: 'POST', body: JSON.stringify({ email, password }),

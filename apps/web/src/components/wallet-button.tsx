@@ -58,7 +58,14 @@ export function WalletButton({ connection, wallets, onOpen, onConnect, onDisconn
           {wallets === null ? (
             <DropdownMenuItem disabled>Looking for wallets…</DropdownMenuItem>
           ) : wallets.length === 0 ? (
-            <DropdownMenuItem disabled>No CIP-30 wallet found in this browser. Install Eternl or Lace.</DropdownMenuItem>
+            <div className="wallet-install-options" role="group" aria-label="Install a Cardano wallet">
+              <p>No CIP-30 wallet found in this browser.</p>
+              <p>Install a wallet extension, then return here and reconnect.</p>
+              <div>
+                <a href="https://eternl.io/" target="_blank" rel="noopener noreferrer">Get Eternl <span aria-hidden="true">↗</span></a>
+                <a href="https://www.lace.io/" target="_blank" rel="noopener noreferrer">Get Lace <span aria-hidden="true">↗</span></a>
+              </div>
+            </div>
           ) : wallets.map((wallet) => (
             <DropdownMenuItem key={wallet.id} onSelect={() => changeConnection(() => onConnect(wallet))}>
               <Wallet aria-hidden="true" /> {wallet.name}

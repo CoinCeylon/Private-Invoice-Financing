@@ -35,7 +35,7 @@ The Docker image is `apps/api/Dockerfile` (build from the repository root); it a
 |---|---|---|
 | `DATABASE_URL` | (set by the dev container) | PostgreSQL |
 | `EXTRACTION_URL` | `http://localhost:8000` | extraction service (`http://extraction:8000` in Docker) |
-| `CHAIN_MODE` | `fake` | `fake`: `FakeRegistry` + `FakeProver`. `real`: P3's and P4's libraries (not wired yet, see below) |
+| `CHAIN_MODE` | `fake` locally / `real` in the Compose app profile | `fake`: `FakeRegistry` + `FakeProver`. `real`: Cardano Preprod + Midnight libraries |
 | `PORT` | `4000` | |
 | `INDEXER_INTERVAL_MS` | `5000` | how often the chain event indexer polls |
 | `ADMIN_BOOTSTRAP_TOKEN` | unset | one-time secret required to create the first admin; remove it after setup |
@@ -59,6 +59,7 @@ Errors are `{ "error": "<sentence>", "code": "..." }`.
 | `POST /extract/invoice` | authenticated approved-supplier pass-through to the extraction service |
 | `POST /auth/register` | creates a supplier, buyer, or lender organization account; suppliers start pending |
 | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | email/password session management |
+| `POST /auth/cardano-wallet` | binds the signed-in account to a CIP-30 Cardano Preprod address |
 | `POST /auth/bootstrap-admin` | one-time owner setup, gated by `ADMIN_BOOTSTRAP_TOKEN` |
 | `GET /organizations/buyers` | active buyer organizations available to an approved supplier |
 | `GET /management/accounts`, `PATCH /management/accounts/:id` | manager/admin account approval, rejection and restriction (a pending account can only become `ACTIVE` or `SUSPENDED`) |
@@ -113,8 +114,8 @@ Errors are `{ "error": "<sentence>", "code": "..." }`.
   in the repository `.env.example` and `docs/interfaces.md` § 9.
 - Late payments, penalties and Defaulted (Stage 3) are not built: `late`, `supplierPenalty` and `lenderPenalty`
   are always null and no action leads to `Late` or `Defaulted`.
-- `CHAIN_MODE=fake` remains the local default. Cardano signing wallets are still configured as server-side test wallets,
-  so assigning a newly registered lender to an on-chain signing identity requires a separate wallet-onboarding change.
+- `CHAIN_MODE=fake` remains the local default. The wallet-binding route does not yet replace the legacy server signer
+  used by Cardano actions; do not treat this checkout as a non-custodial production deployment yet.
 - In fake mode the chains live in memory; the API replays the database into them when it starts.
 
 ## Real-chain startup and login availability
@@ -126,7 +127,9 @@ project ID is required only when the selected Cardano provider is Blockfrost.
 Configure the four `CARDANO_*_MNEMONIC` values (supplier, buyer, lender A and
 lender B), `MIDNIGHT_WALLET_SEED`, and `MIDNIGHT_CONTRACT_ADDRESS` in the private
 root `.env`. Use dedicated funded testnet wallets. The current server-side role
-wallet model is for testnet integration testing, not production custody.
+wallet model is for testnet integration testing, not production custody. This
+repository is not a Cardano mainnet production deployment: it does not support
+mainnet provider configuration or user-wallet transaction authorization yet.
 
 Both Docker images install Compact 0.36.1 and compile/build the Midnight library.
 Rebuild the development image after pulling these changes:

@@ -180,20 +180,22 @@ export interface LenderInvoice extends InvoiceDetailBase {
 
 export type InvoiceDetail = SupplierInvoice | BuyerInvoice | LenderInvoice
 
+export interface CardanoAuthorization { intentId: string; witnessSets: string[] }
+
 export type InvoiceAction =
   | { type: 'submit-for-review'; fields: InvoiceFields }
-  | { type: 'approve'; amount: Money; acceptedTerms: boolean }
+  | { type: 'approve'; amount: Money; acceptedTerms: boolean; cardano?: CardanoAuthorization }
   | { type: 'generate-proof' }
   | { type: 'list' }
   | { type: 'quote'; terms: QuoteTerms }
   | { type: 'select-offer'; lender: string }
-  | { type: 'sign-pledge' }
+  | { type: 'sign-pledge'; cardano?: CardanoAuthorization }
   | { type: 'send-advance' }
   | { type: 'instruct-payment' }
   | { type: 'upload-slip'; source: SlipSource }
   | { type: 'confirm-payment'; receipt: PaymentReceipt }
   | { type: 'report-not-received' }
-  | { type: 'send-balance' }
+  | { type: 'send-balance'; cardano?: CardanoAuthorization }
 
 export interface InvoiceVeilApi {
   getLedgerSnapshot(role: Role, signal?: AbortSignal): Promise<LedgerSnapshot | null>

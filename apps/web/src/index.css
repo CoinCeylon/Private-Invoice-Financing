@@ -861,6 +861,41 @@ body:has(.auth-page--entry) { overflow-x: hidden; overflow-y: auto; }
   font-weight: 600;
 }
 
+.wallet-install-options {
+  padding: 0.65rem 0.75rem;
+  color: var(--ledger-ink);
+  font-size: var(--text-body-sm);
+}
+
+.wallet-install-options p + p {
+  margin-top: 0.25rem;
+  color: var(--ledger-muted);
+}
+
+.wallet-install-options > div {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.wallet-install-options a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--ledger-rule);
+  border-radius: var(--radius-control);
+  padding: 0.45rem 0.65rem;
+  color: var(--ledger-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.wallet-install-options a:hover,
+.wallet-install-options a:focus-visible {
+  background: var(--ledger-accent-soft);
+  text-decoration: underline;
+}
+
 .menu-separator {
   height: 1px;
   margin: 0.2rem 0;

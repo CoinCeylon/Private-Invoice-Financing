@@ -4,6 +4,9 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Mesh's browser wallet bundle references the Node `global` alias in one dependency.
+  // Map it to the browser global so wallet discovery can load in Chromium browsers.
+  define: { global: 'globalThis' },
   plugins: [react(), tailwindcss()],
   server: {
     host: true,

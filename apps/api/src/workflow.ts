@@ -15,7 +15,7 @@ import { isPlatformEntry, roleForKeyHash } from "./chain.js";
 import { decryptBankDetail } from "./auth.js";
 import { commitmentOpens } from "./checks.js";
 import type {
-  InvoiceAction, InvoiceFields, LenderRole, PaymentInstruction, QuoteTerms, Role, SlipSource,
+  CardanoAuthorization, InvoiceAction, InvoiceFields, LenderRole, PaymentInstruction, QuoteTerms, Role, SlipSource,
 } from "./contract.js";
 import { isLenderRole } from "./contract.js";
 import { addDays, dayToDate, isoDay, isValidDay } from "./dates.js";
@@ -87,6 +87,16 @@ function parseSlipSource(value: unknown): SlipSource {
   throw malformed();
 }
 
+function parseCardanoAuthorization(value: unknown): CardanoAuthorization | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || typeof value.intentId !== "string" || !/^[0-9a-f-]{36}$/i.test(value.intentId) ||
+      !Array.isArray(value.witnessSets) || value.witnessSets.length === 0 ||
+      value.witnessSets.some((witness) => typeof witness !== "string" || !/^(?:[0-9a-f]{2})+$/i.test(witness))) {
+    throw malformed();
+  }
+  return { intentId: value.intentId, witnessSets: value.witnessSets as string[] };
+}
+
 export function parseAction(value: unknown): InvoiceAction {
   if (!isRecord(value) || !actionTypes.some((type) => type === value.type)) throw invalidInput("Unknown action.");
   const type = value.type as ActionType;
@@ -95,7 +105,7 @@ export function parseAction(value: unknown): InvoiceAction {
       return { type, fields: parseFields(value.fields) };
     case "approve":
       if (typeof value.acceptedTerms !== "boolean") throw malformed();
-      return { type, amount: parseMoney(value.amount), acceptedTerms: value.acceptedTerms };
+      return { type, amount: parseMoney(value.amount), acceptedTerms: value.acceptedTerms, cardano: parseCardanoAuthorization(value.cardano) };
     case "quote":
       return { type, terms: parseTerms(value.terms) };
     case "select-offer":
@@ -103,6 +113,10 @@ export function parseAction(value: unknown): InvoiceAction {
       return { type, lender: value.lender };
     case "upload-slip":
       return { type, source: parseSlipSource(value.source) };
+    case "sign-pledge":
+      return { type, cardano: parseCardanoAuthorization(value.cardano) };
+    case "send-balance":
+      return { type, cardano: parseCardanoAuthorization(value.cardano) };
     case "confirm-payment": {
       const receipt = value.receipt;
       if (!isRecord(receipt) || typeof receipt.arrivalDate !== "string") throw malformed();

@@ -2,7 +2,8 @@
 # API image. Build from the repository root, because the API needs packages/shared:
 #   docker build -f apps/api/Dockerfile -t invoice-veil-api .
 # Runs the database migrations, then the API on port 4000. Needs DATABASE_URL and EXTRACTION_URL;
-# CHAIN_MODE defaults to fake (docs/interfaces.md § 9). Never bake .env values or seed phrases into the image.
+# The production-style Compose profile defaults CHAIN_MODE to real; local development can use fake explicitly.
+# Never bake .env values or seed phrases into the image.
 
 # Same Node.js as the dev container (.devcontainer/Dockerfile). Prisma's migration engine needs OpenSSL.
 FROM node:22.23.5-bookworm-slim AS base
