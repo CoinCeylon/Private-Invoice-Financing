@@ -7,13 +7,14 @@ import { formatMoney } from '../../lib/money'
 import type { InvoiceActions } from '../invoice/queries'
 
 const steps: Array<{ stage: ProofStage; label: string; description: string }> = [
-  { stage: 'commitment', label: 'Create commitment', description: 'Bind the approved amount to the invoice reference.' },
+  { stage: 'syncing', label: 'Prepare Midnight wallet', description: 'Connecting and syncing the wallet before proof generation.' },
   { stage: 'local', label: 'Generate local proof', description: 'Prove the amount meets the threshold.' },
   { stage: 'chain', label: 'Confirm on Midnight', description: 'Record the verified result on the network.' },
 ]
 
 export function ProofPanel({ invoice, actions }: { invoice: SupplierInvoice; actions: InvoiceActions }) {
-  const active = invoice.proof === 'complete' ? steps.length : steps.findIndex(({ stage }) => stage === invoice.proof)
+  const currentStage = invoice.proof === 'commitment' ? 'syncing' : invoice.proof
+  const active = currentStage === 'complete' ? steps.length : steps.findIndex(({ stage }) => stage === currentStage)
   // The proof transaction comes from the invoice's own chain entries, not from a fixed state.
   const proofEntry = invoice.timeline.find((event) => event.kind === 'chain' && event.chain.network === 'Midnight')
   const below = invoice.fields.amount.minorUnits < invoice.proofMinimum.minorUnits
@@ -36,7 +37,7 @@ export function ProofPanel({ invoice, actions }: { invoice: SupplierInvoice; act
         })}
       </ol>
       {proofEntry?.kind === 'chain' && <ChainChip {...proofEntry.chain} />}
-      {below && <Notice tone="warning" title="The approved amount is below the proof minimum." />}
+      {below && <Notice tone="warning" title={`The approved amount is below the ${formatMoney(invoice.proofMinimum)} proof minimum.`} />}
       <div className="action-row">
         {invoice.status === 'Eligible' ? (
           <Button variant="primary" disabled={actions.busy} onClick={() => actions.run({ type: 'list' })}>

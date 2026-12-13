@@ -3,6 +3,7 @@ import type {
   InvoiceVeilApi, PaymentInstruction, PaymentReceipt, ProofStage, Settlement, SlipSource,
   TimelineEntry,
 } from './api'
+import { isInvoiceAmountAllowed } from '@invoice-veil/shared'
 import { ChainRejectionError } from './chain-rejection'
 import { relativeDate, validDay } from './dates'
 import { validateDocumentFile } from './documents'
@@ -57,7 +58,7 @@ function requireCondition(condition: unknown, message: string): asserts conditio
 
 function threshold(invoice: MockInvoice) {
   const { currency } = invoice.fields.amount
-  return amountIn(currency, currency === 'LKR' ? 10_000_000 : 100_000)
+  return amountIn(currency, currency === 'LKR' ? 500_000 : 100_000)
 }
 
 function addChain(
@@ -92,7 +93,7 @@ function proofStage(invoice: MockInvoice, now: number): ProofStage | null {
   const elapsed = now - invoice.proofStartedAt
   if (elapsed >= proofChainAt) return 'chain'
   if (elapsed >= proofLocalAt) return 'local'
-  return 'commitment'
+  return 'syncing'
 }
 
 function sync(invoice: MockInvoice, now: number) {
@@ -262,6 +263,7 @@ function validateAmount(amount: Money) {
 
 function validateFields(fields: InvoiceFields) {
   validateAmount(fields.amount)
+  requireCondition(isInvoiceAmountAllowed(fields.amount), 'Enter an invoice amount from LKR 5,000.00 to LKR 100,000,000.00.')
   requireCondition(fields.invoiceNumber.trim().length > 0 && fields.invoiceNumber.length <= 50,
     'Enter an invoice number up to 50 characters.')
   requireCondition(Number.isInteger(fields.termDays) && fields.termDays >= 1 && fields.termDays <= 365,
@@ -327,6 +329,7 @@ function runAction(
       requireCondition(role === 'buyer' && status === 'Awaiting buyer review', 'This invoice is no longer awaiting buyer review.')
       requireCondition(action.acceptedTerms, 'Accept the late-payment terms before signing.')
       validateAmount(action.amount)
+      requireCondition(isInvoiceAmountAllowed(action.amount), 'Enter an invoice amount from LKR 5,000.00 to LKR 100,000,000.00.')
       requireCondition(action.amount.currency === invoice.fields.amount.currency, 'The currency must match the invoice.')
       invoice.fields = { ...invoice.fields, amount: action.amount }
       invoice.dueDate = relativeDate(invoice.fields.termDays, now)

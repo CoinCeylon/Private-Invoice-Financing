@@ -75,7 +75,7 @@ export type TimelineEntry =
   | { kind: 'workflow'; id: string; title: InvoiceStatus; at: string }
   | { kind: 'chain'; id: string; at: string; chain: ChainEntry }
 
-export type ProofStage = 'commitment' | 'local' | 'chain' | 'complete'
+export type ProofStage = 'syncing' | 'commitment' | 'local' | 'chain' | 'complete'
 
 export interface LatePayment {
   days: number

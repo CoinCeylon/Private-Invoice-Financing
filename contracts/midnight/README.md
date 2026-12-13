@@ -14,15 +14,15 @@ Compact contracts for invoice-veil (P4) and the scripts that deploy them to a Mi
 `invoiceFields` and asserts, in order:
 
 1. `version == 1` and `persistentHash(fields) == commitment`, else `commitment-mismatch`
-2. the currency matches the threshold (1 = `MIN100K_LKR_V1` → LKR, 2 = `MIN1K_USD_V1` → USD), else `wrong-currency`
+2. the currency matches the threshold (1 = `MIN5K_LKR_V1` → LKR, 2 = `MIN1K_USD_V1` → USD), else `wrong-currency`
    (any other code fails with `unknown-threshold`)
-3. `amountMinor >= minimum` (10,000,000 or 100,000 minor units), else `below-threshold`
+3. `amountMinor >= minimum` (500,000 or 100,000 minor units), else `below-threshold`
 
 then records `commitment → thresholdCode` in `proven`. Only the commitment and the threshold code become
 public. `commitmentOf(fields)` is the same hash as a pure circuit, so the proof library can compute
 commitments locally that match the circuit byte for byte.
 
-Tests (19): LKR 120,000 and exactly LKR 100,000 pass; LKR 80,000 and 99,999.99 fail; each altered field
+Tests: LKR 120,000 and exactly LKR 5,000 pass; LKR 4,999.99 fails; each altered field
 (amount, currency, due date, invoice key, document hash, salt, version) fails; LKR against the USD threshold
 fails; USD 2,500 passes and USD 500 fails; an unknown threshold fails; several proofs stay apart.
 

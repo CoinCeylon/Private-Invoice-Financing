@@ -5,7 +5,7 @@ import { MinimumValueSimulator, type InvoiceFields } from "./minimum-value-simul
 
 const LKR = 1n;
 const USD = 2n;
-const MIN100K_LKR_V1 = 1n;
+const MIN5K_LKR_V1 = 1n;
 const MIN1K_USD_V1 = 2n;
 
 const sha256 = (text: string) => new Uint8Array(createHash("sha256").update(text).digest());
@@ -44,29 +44,29 @@ describe("minimum-value contract", () => {
     expect(hex(commit(invoice()))).toBe(hex(commit(invoice())));
   });
 
-  it("proves LKR 120,000 against MIN100K_LKR_V1 and records it", async () => {
+  it("proves LKR 120,000 against MIN5K_LKR_V1 and records it", async () => {
     const fields = invoice();
     const commitment = commit(fields);
-    await sim.proveMinimum(commitment, MIN100K_LKR_V1, fields);
+    await sim.proveMinimum(commitment, MIN5K_LKR_V1, fields);
     expect(sim.ledger().proven.member(commitment)).toBe(true);
-    expect(sim.ledger().proven.lookup(commitment)).toBe(MIN100K_LKR_V1);
+    expect(sim.ledger().proven.lookup(commitment)).toBe(MIN5K_LKR_V1);
   });
 
-  it("accepts exactly LKR 100,000", async () => {
-    const fields = invoice({ amountMinor: 10_000_000n });
-    await sim.proveMinimum(commit(fields), MIN100K_LKR_V1, fields);
+  it("accepts exactly LKR 5,000", async () => {
+    const fields = invoice({ amountMinor: 500_000n });
+    await sim.proveMinimum(commit(fields), MIN5K_LKR_V1, fields);
     expect(sim.ledger().proven.member(commit(fields))).toBe(true);
   });
 
-  it("refuses LKR 80,000 with below-threshold", async () => {
-    const fields = invoice({ amountMinor: 8_000_000n });
-    await expect(sim.proveMinimum(commit(fields), MIN100K_LKR_V1, fields)).rejects.toThrow("below-threshold");
+  it("refuses LKR 4,999.98 with below-threshold", async () => {
+    const fields = invoice({ amountMinor: 499_998n });
+    await expect(sim.proveMinimum(commit(fields), MIN5K_LKR_V1, fields)).rejects.toThrow("below-threshold");
     expect(sim.ledger().proven.isEmpty()).toBe(true);
   });
 
-  it("refuses LKR 99,999.99 with below-threshold", async () => {
-    const fields = invoice({ amountMinor: 9_999_999n });
-    await expect(sim.proveMinimum(commit(fields), MIN100K_LKR_V1, fields)).rejects.toThrow("below-threshold");
+  it("refuses LKR 4,999.99 with below-threshold", async () => {
+    const fields = invoice({ amountMinor: 499_999n });
+    await expect(sim.proveMinimum(commit(fields), MIN5K_LKR_V1, fields)).rejects.toThrow("below-threshold");
   });
 
   const alterations: [string, Partial<InvoiceFields>][] = [
@@ -81,7 +81,7 @@ describe("minimum-value contract", () => {
 
   it.each(alterations)("refuses an altered %s with commitment-mismatch", async (_name, change) => {
     const commitment = commit(invoice());
-    await expect(sim.proveMinimum(commitment, MIN100K_LKR_V1, invoice(change))).rejects.toThrow(
+    await expect(sim.proveMinimum(commitment, MIN5K_LKR_V1, invoice(change))).rejects.toThrow(
       "commitment-mismatch",
     );
     expect(sim.ledger().proven.isEmpty()).toBe(true);
@@ -89,7 +89,7 @@ describe("minimum-value contract", () => {
 
   it("refuses version 2 even when the commitment matches it", async () => {
     const fields = invoice({ version: 2n });
-    await expect(sim.proveMinimum(commit(fields), MIN100K_LKR_V1, fields)).rejects.toThrow("commitment-mismatch");
+    await expect(sim.proveMinimum(commit(fields), MIN5K_LKR_V1, fields)).rejects.toThrow("commitment-mismatch");
   });
 
   it("refuses an LKR invoice against the USD threshold with wrong-currency", async () => {
@@ -116,8 +116,8 @@ describe("minimum-value contract", () => {
   it("keeps several proven invoices apart", async () => {
     const a = invoice();
     const b = invoice({ invoiceKey: sha256("market-buyer|INV-2026-0050"), amountMinor: 20_000_000n });
-    await sim.proveMinimum(commit(a), MIN100K_LKR_V1, a);
-    await sim.proveMinimum(commit(b), MIN100K_LKR_V1, b);
+    await sim.proveMinimum(commit(a), MIN5K_LKR_V1, a);
+    await sim.proveMinimum(commit(b), MIN5K_LKR_V1, b);
     expect(sim.ledger().proven.size()).toBe(2n);
   });
 });

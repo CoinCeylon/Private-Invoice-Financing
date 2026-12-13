@@ -34,29 +34,29 @@ const provers: [string, () => MinimumValueProver][] = [
 ];
 
 describe.each(provers)("%s", (_name, make) => {
-  it("proves LKR 120,000 against MIN100K_LKR_V1, reporting local then chain, and verifies", async () => {
+  it("proves LKR 120,000 against MIN5K_LKR_V1, reporting local then chain, and verifies", async () => {
     const prover = make();
     const { fields, salt } = await demoInvoice();
     const commitment = await prover.computeCommitment(fields, salt);
     const stages: string[] = [];
-    const receipt = await prover.prove(commitment, fields, salt, "MIN100K_LKR_V1", (stage) => stages.push(stage));
+    const receipt = await prover.prove(commitment, fields, salt, "MIN5K_LKR_V1", (stage) => stages.push(stage));
     expect(stages).toEqual(["local", "chain"]);
-    expect(receipt).toMatchObject({ commitment, thresholdId: "MIN100K_LKR_V1" });
+    expect(receipt).toMatchObject({ commitment, thresholdId: "MIN5K_LKR_V1" });
     expect(receipt.txId).toMatch(/^[0-9a-f]{64}$/);
-    const check = await prover.verify(commitment, "MIN100K_LKR_V1");
-    expect(check).toEqual({ verified: true, thresholdId: "MIN100K_LKR_V1", txId: receipt.txId });
+    const check = await prover.verify(commitment, "MIN5K_LKR_V1");
+    expect(check).toEqual({ verified: true, thresholdId: "MIN5K_LKR_V1", txId: receipt.txId });
     expect((await prover.verify(commitment, "MIN1K_USD_V1")).verified).toBe(false);
   });
 
-  it("refuses LKR 80,000 with below-threshold and records nothing", async () => {
+  it("refuses LKR 4,999.99 with below-threshold and records nothing", async () => {
     const prover = make();
     const { fields, salt } = await demoInvoice();
-    const low = { ...fields, amountMinor: 8_000_000n };
+    const low = { ...fields, amountMinor: 499_999n };
     const commitment = await prover.computeCommitment(low, salt);
-    await expectProofError(prover.prove(commitment, low, salt, "MIN100K_LKR_V1"), "below-threshold");
-    expect(await prover.verify(commitment, "MIN100K_LKR_V1")).toEqual({
+    await expectProofError(prover.prove(commitment, low, salt, "MIN5K_LKR_V1"), "below-threshold");
+    expect(await prover.verify(commitment, "MIN5K_LKR_V1")).toEqual({
       verified: false,
-      thresholdId: "MIN100K_LKR_V1",
+      thresholdId: "MIN5K_LKR_V1",
       txId: null,
     });
   });
@@ -73,14 +73,14 @@ describe.each(provers)("%s", (_name, make) => {
     const prover = make();
     const { fields, salt } = await demoInvoice();
     const commitment = await prover.computeCommitment(fields, salt);
-    await expectProofError(prover.prove(commitment, alter(fields), salt, "MIN100K_LKR_V1"), "commitment-mismatch");
+    await expectProofError(prover.prove(commitment, alter(fields), salt, "MIN5K_LKR_V1"), "commitment-mismatch");
   });
 
   it("refuses a different salt with commitment-mismatch", async () => {
     const prover = make();
     const { fields, salt } = await demoInvoice();
     const commitment = await prover.computeCommitment(fields, salt);
-    await expectProofError(prover.prove(commitment, fields, "ef".repeat(32), "MIN100K_LKR_V1"), "commitment-mismatch");
+    await expectProofError(prover.prove(commitment, fields, "ef".repeat(32), "MIN5K_LKR_V1"), "commitment-mismatch");
   });
 
   it("refuses an LKR invoice against MIN1K_USD_V1 with wrong-currency", async () => {
@@ -144,7 +144,7 @@ describe("computeCommitment", () => {
 
 describe("the circuit enforces every check even without the library's own checks", () => {
   it.each([
-    ["below-threshold", { amountMinor: 8_000_000n }, 1n],
+    ["below-threshold", { amountMinor: 499_999n }, 1n],
     ["wrong-currency", {}, 2n],
   ] as const)("%s", async (code, change, thresholdCode) => {
     const backend = await createMemoryBackend();

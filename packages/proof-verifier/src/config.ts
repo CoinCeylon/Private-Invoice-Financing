@@ -18,7 +18,7 @@ export interface MidnightProverConfig {
   /** Defaults to the contract compiled into this package. */
   zkConfigPath?: string;
   logger?: Logger;
-  /** How long the first wallet sync may take. Default 40 minutes. */
+  /** How long the first wallet sync may take. Default three hours. */
   syncTimeoutMs?: number;
 }
 

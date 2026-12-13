@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Button } from '../../components/ui/button'
 import { Field, Notice, Panel } from '../../components/ui/ledger'
 import { amountIn, decimalAmount, formatMoney, parseMinorUnits } from '../../lib/money'
+import { isInvoiceAmountAllowed } from '@invoice-veil/shared'
 import type { SupplierInvoice } from '../../lib/api'
 import { invoiceVeilApi } from '../../lib/http-api'
 import { Document } from '../invoice/documents'
@@ -18,6 +19,11 @@ const schema = z.object({
   currency: z.enum(['LKR', 'USD']),
   term: z.string().refine((value) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 365,
     'Enter a term between 1 and 365 days.'),
+}).superRefine(({ amount, currency }, context) => {
+  const minor = parseMinorUnits(amount)
+  if (minor !== null && !isInvoiceAmountAllowed(amountIn(currency, minor))) {
+    context.addIssue({ code: 'custom', path: ['amount'], message: 'Enter an invoice amount from LKR 5,000.00 to LKR 100,000,000.00.' })
+  }
 })
 
 export function ExtractionReview({ invoice, actions }: { invoice: SupplierInvoice; actions: InvoiceActions }) {
@@ -81,9 +87,9 @@ export function ExtractionReview({ invoice, actions }: { invoice: SupplierInvoic
               </Field>
               <div className={documents.lowConfidence.includes('amount') ? 'low-confidence' : undefined}>
                 <Field label="Invoice amount" name="invoice-amount" error={errors.amount?.message}
-                  hint={documents.lowConfidence.includes('amount') ? 'Low confidence' : undefined}>
+                  hint={`LKR invoices: ${formatMoney(amountIn('LKR', 500_000))} to ${formatMoney(amountIn('LKR', 10_000_000_000))}${documents.lowConfidence.includes('amount') ? ' · Low confidence' : ''}`}>
                   <input id="invoice-amount" inputMode="decimal" className="mono" aria-invalid={Boolean(errors.amount)}
-                    aria-describedby={errors.amount ? 'invoice-amount-error' : documents.lowConfidence.includes('amount') ? 'invoice-amount-hint' : undefined}
+                    aria-describedby={errors.amount ? 'invoice-amount-error' : 'invoice-amount-hint'}
                     {...register('amount')} />
                 </Field>
               </div>

@@ -43,7 +43,7 @@ The Docker image is `apps/api/Dockerfile` (build from the repository root); it a
 
 ## Routes
 
-Finance routes require the session cookie from `/auth/login`; the `role` query is checked against that account.
+Finance routes require the HTTP-only session cookie from `/auth/login`; sessions expire one hour after sign-in, and the `role` query is checked against that account.
 Errors are `{ "error": "<sentence>", "code": "..." }`.
 
 | Route | Does |

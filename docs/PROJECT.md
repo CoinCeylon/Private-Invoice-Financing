@@ -31,7 +31,7 @@ Invoice-Veil lets a small business get its unpaid invoices financed by competing
 the invoice to every lender**, and makes sure **the same invoice cannot be financed twice**.
 
 - **Midnight** produces a zero-knowledge proof that an approved invoice is worth at least a threshold
-  (for example "at least LKR 100,000"). Lenders quote against the proof; the real amount, items and
+  (for example "at least LKR 5,000"). Lenders quote against the proof; the real amount, items and
   prices stay hidden.
 - **Cardano** holds a public registry with one entry per invoice. The registry's smart contract allows an
   invoice to be pledged to a lender **only once**, and the buyer reads from it whom to pay.
@@ -79,7 +79,7 @@ The demo story uses one LKR 120,000 invoice from Gampaha Packaging to Market Buy
 |---|---|---|---|
 | 1 | Supplier | Uploads the invoice PDF or photo. The AI service reads the fields; the supplier corrects anything flagged as unsure. | – |
 | 2 | Buyer | Checks the invoice against its purchase order and delivery receipt (the AI flags any difference) and approves it. Approval registers the invoice. | **Cardano**: entry created as `Available` |
-| 3 | Supplier | Generates a zero-knowledge proof that the invoice is at least LKR 100,000. | **Midnight**: commitment recorded as proven |
+| 3 | Supplier | Generates a zero-knowledge proof that the invoice is at least LKR 5,000. | **Midnight**: commitment recorded as proven |
 | 4 | Lenders A and B | See the proof and the `Available` entry, but not the invoice. Each sends a sealed quote: advance %, fee % and recourse share, in basis points. | – |
 | 5 | Supplier | Compares offers by net cash and picks one. Only that lender gets the documents and the data needed to check them against the on-chain commitment. | – |
 | 6 | Supplier + selected lender | Both sign the pledge. | **Cardano**: entry becomes `Pledged` to that lender |
@@ -206,8 +206,10 @@ then records the commitment as proven in the contract's public ledger.
 
 | Threshold | Currency | Minimum |
 |---|---|---|
-| `MIN100K_LKR_V1` | LKR | 100,000.00 |
+| `MIN5K_LKR_V1` | LKR | 5,000.00 |
 | `MIN1K_USD_V1` | USD | 1,000.00 |
+
+LKR invoices can be submitted and approved from LKR 5,000.00 through LKR 100,000,000.00.
 
 **What a lender learns:** that a buyer-approved invoice with this commitment is worth at least the threshold,
 and (from Cardano) that it is `Available`. **What stays hidden:** the amount, items, prices, due date and the
@@ -319,9 +321,9 @@ before any real use.
 | What | Where | Evidence |
 |---|---|---|
 | Minimum-value contract deployed | Midnight Preview | contract `45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79` |
-| LKR 120,000 proven against `MIN100K_LKR_V1` (local proof 5 s, on chain 24 s) | Midnight Preview | tx `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
+| LKR 120,000 proven against the old `MIN100K_LKR_V1` threshold (local proof 5 s, on chain 24 s) | Midnight Preview | tx `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
 | USD 2,500 proven against `MIN1K_USD_V1` | Midnight Preview | tx `001e3a1747a626a5bf55ca58745c378011a5b86e13658d11cb1c3aed97f919c7ea` |
-| Altered amount, LKR 80,000 and wrong currency refused by the circuit | Midnight Preview | [`contracts/midnight/deployments/`](../contracts/midnight/deployments) |
+| Altered amount, LKR 80,000 and wrong currency refused by the old circuit | Midnight Preview | [`contracts/midnight/deployments/`](../contracts/midnight/deployments) |
 | Registry lifecycle: register, amend, pledge, default, close, cancel; competing pledges (one wins, the other is refused); unrelated lender cannot default or close | Cardano Preprod | Run by the Cardano developer with the lifecycle harness in [`packages/cardano-registry`](../packages/cardano-registry); run manifests are kept locally, not committed |
 
 **Working locally**

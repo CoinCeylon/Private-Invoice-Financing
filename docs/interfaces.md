@@ -56,7 +56,7 @@ Every action's allowed role and status is in `actionRules` (`packages/shared/src
 | D2 | **Signing for the Must demo uses four server-side test wallets** (supplier, buyer, Lender A, Lender B) whose seed phrases sit in each person's local `.env` only. The wallet button in the web app shows a real CIP-30 wallet's address and balance. Browser signing is a stretch goal; the interface already allows it (`Signer`). |
 | D3 | **Midnight proving also runs in the API** with one supplier test wallet and the proof server on port 6300. The platform sees the amount anyway; the privacy is from lenders and the public. |
 | D4 | One **commitment** ties the two chains together. Only P4's `computeCommitment` produces it; everyone else treats it as 32 opaque bytes. |
-| D5 | Thresholds are fixed by currency: `MIN100K_LKR_V1` (LKR 100,000) and `MIN1K_USD_V1` (USD 1,000). The circuit hard-codes them. |
+| D5 | Thresholds are fixed by currency: `MIN5K_LKR_V1` (LKR 5,000) and `MIN1K_USD_V1` (USD 1,000). The circuit hard-codes them. |
 | D6 | `CHAIN_MODE=fake` (default) makes the API use `FakeRegistry` and `FakeProver`; `CHAIN_MODE=real` uses P3's and P4's libraries. P1 flips this during integration. |
 | D7 | Cardano uses a Blockfrost-compatible Preprod API. **Demeter** is recommended; legacy Blockfrost remains selectable until its 30 Dec 2026 Preprod shutdown. P3 uses direct authenticated HTTP because Mesh 1.9.1 hides address-query failures. The frozen `createCardanoRegistry` remains unchanged; an additive provider-aware factory is proposed in the P3 README. |
 | D8 | `InvoiceVeilApi` in `apps/web/src/lib/api.ts` is **frozen**. The web app and API meet only there. |
@@ -149,8 +149,11 @@ then records the commitment in `proven`.
 
 | Threshold | Code | Currency | Minimum (minor units) |
 |---|---|---|---|
-| `MIN100K_LKR_V1` | 1 | LKR | 10,000,000 |
+| `MIN5K_LKR_V1` | 1 | LKR | 500,000 |
 | `MIN1K_USD_V1` | 2 | USD | 100,000 |
+
+LKR invoice submission and approval accept amounts from 500,000 through 10,000,000,000 minor units
+(LKR 5,000.00 through LKR 100,000,000.00).
 
 **Library rules:**
 - `computeCommitment` is pure and local (no network) and must match the circuit byte for byte.
@@ -159,7 +162,7 @@ then records the commitment in `proven`.
 - `verify` only reads the ledger; it never needs private fields.
 - Throw only `ProofError`: `below-threshold`, `wrong-currency`, `commitment-mismatch`,
   `proof-server-unavailable`, `submit-failed`.
-- Required tests: LKR 120,000 passes; LKR 80,000 fails; any altered field fails.
+- Required tests: LKR 5,000 and 120,000 pass; LKR 4,999.99 fails; any altered field fails.
 
 ---
 
@@ -242,7 +245,7 @@ come from the demo wallets in real mode and from `fakeKeyHashes` in fake mode.
 Each chain library must pass this, the same scenario the fakes pass:
 
 1. Register an LKR 120,000 invoice, signed by the buyer → `Available`.
-2. Prove against `MIN100K_LKR_V1` → `verify` is true. Proving altered fields fails; LKR 80,000 fails.
+2. Prove against `MIN5K_LKR_V1` → `verify` is true. Proving altered fields fails; LKR 4,999.99 fails.
 3. Pledge to Lender A, signed by supplier + Lender A → `Pledged`, `lender` = Lender A.
 4. Pledge to Lender B → `script-rejected`.
 5. Submit a close with no signatures → `missing-signature`. Close signed by Lender A → `Closed`.

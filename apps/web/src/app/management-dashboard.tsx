@@ -25,12 +25,6 @@ const approvalHint: Record<OrganizationRole, string> = {
   LENDER: 'Can quote and fund invoices; has given payout details.',
 }
 
-function money(amountMinor: string, currency: string) {
-  const amount = BigInt(amountMinor)
-  const absolute = amount < 0n ? -amount : amount
-  return `${currency} ${amount < 0n ? '-' : ''}${new Intl.NumberFormat('en-US').format(absolute / 100n)}.${(absolute % 100n).toString().padStart(2, '0')}`
-}
-
 export function ManagementDashboard({ account, onSignedOut }: ManagementDashboardProps) {
   useLightTheme()
   const isAdmin = account.role === 'ADMIN'
@@ -104,10 +98,6 @@ export function ManagementDashboard({ account, onSignedOut }: ManagementDashboar
   const pending = accounts.filter((item) => item.status === 'PENDING')
   const managers = accounts.filter((item) => item.role === 'MANAGER')
   const people = accounts.filter((item) => roleFilter === 'ALL' || item.role === roleFilter)
-  const invoiceTotals = summary?.invoices.groups.reduce<Record<string, bigint>>((totals, group) => {
-    totals[group.currency] = (totals[group.currency] ?? 0n) + BigInt(group.amountMinor)
-    return totals
-  }, {}) ?? {}
   const tabs: Array<{ id: Tab; label: string; count?: number }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'approvals', label: 'Approvals', count: pending.length },
@@ -182,9 +172,8 @@ export function ManagementDashboard({ account, onSignedOut }: ManagementDashboar
               <div className="management-breakdown">
                 {summary.invoices.groups.length ? summary.invoices.groups.map((group) => <div key={`${group.status}-${group.currency}`}><span>{statusName(group.status)} · {group.currency}</span><strong>{group.count}</strong></div>) : <p className="management-empty">No invoices yet.</p>}
               </div>
-              <div className="management-totals"><span>Invoice value</span>{Object.entries(invoiceTotals).length ? Object.entries(invoiceTotals).map(([currency, value]) => <strong key={currency}>{money(value.toString(), currency)}</strong>) : <strong>—</strong>}</div>
               <div className="management-totals"><span>Payments recorded</span><strong>{summary.payments.total}</strong></div>
-              {summary.payments.groups.map((group) => <div className="management-totals" key={`${group.kind}-${group.currency}`}><span>{statusName(group.kind)} · {group.count}</span><strong>{money(group.amountMinor, group.currency)}</strong></div>)}
+              {summary.payments.groups.map((group) => <div className="management-totals" key={group.kind}><span>{statusName(group.kind)}</span><strong>{group.count}</strong></div>)}
             </section>
           </div>
         </>}
@@ -211,9 +200,15 @@ export function ManagementDashboard({ account, onSignedOut }: ManagementDashboar
         </section>}
 
         {tab === 'invoices' && <section className="management-panel">
-          <div className="management-panel-heading"><div><p className="eyebrow">Read only</p><h2>Latest invoices</h2></div><FileText aria-hidden="true" /></div>
-          <p className="management-empty">Invoice approval stays with the buyer, because the buyer's approval is what registers the invoice on Cardano. Offers, fees and documents are never shown here.</p>
-          {summary.recentInvoices.length ? <div className="account-table">{summary.recentInvoices.map((invoice) => <article className="account-row" key={invoice.id}><div><strong>{invoice.reference} · {statusName(invoice.status)}</strong><span>{invoice.supplier} → {invoice.buyer} · {new Date(invoice.createdAt).toLocaleDateString()}</span></div><strong>{money(invoice.amountMinor, invoice.currency)}</strong></article>)}</div> : <p className="management-empty">No invoices have been created yet.</p>}
+          <div className="management-panel-heading"><div><p className="eyebrow">Private activity totals</p><h2>Invoice participation</h2></div><FileText aria-hidden="true" /></div>
+          <p className="management-empty">Participant names, invoice references, amounts and documents are private. These totals count how many invoices each role has participated in.</p>
+          <div className="management-breakdown">
+            {organizationRoles.map((role) => <div key={role}><span>{roleName(role)} invoice participations</span><strong>{summary.invoices.participationByRole[role]}</strong></div>)}
+          </div>
+          <h3>Invoices by status</h3>
+          <div className="management-breakdown">
+            {summary.invoices.groups.length ? summary.invoices.groups.map((group) => <div key={`${group.status}-${group.currency}`}><span>{statusName(group.status)} · {group.currency}</span><strong>{group.count}</strong></div>) : <p className="management-empty">No invoices have been created yet.</p>}
+          </div>
         </section>}
 
         {tab === 'managers' && isAdmin && <>

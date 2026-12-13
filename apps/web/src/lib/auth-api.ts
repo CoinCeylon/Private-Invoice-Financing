@@ -17,14 +17,14 @@ export interface ManagementSummary {
     byRole: Array<{ role: AccountRole; status: AccountStatus; count: number }>
   }
   organizations: { total: number; byRole: Array<{ role: 'SUPPLIER' | 'BUYER' | 'LENDER'; count: number }> }
-  invoices: { total: number; groups: Array<{ status: string; currency: string; count: number; amountMinor: string }> }
-  payments: { total: number; groups: Array<{ kind: string; currency: string; count: number; amountMinor: string }> }
+  invoices: {
+    total: number
+    groups: Array<{ status: string; currency: string; count: number }>
+    participationByRole: { SUPPLIER: number; BUYER: number; LENDER: number }
+  }
+  payments: { total: number; groups: Array<{ kind: string; count: number }> }
   offers: number
   documents: number
-  recentInvoices: Array<{
-    id: string; reference: string; status: string; currency: string; amountMinor: string
-    createdAt: string; supplier: string; buyer: string
-  }>
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {

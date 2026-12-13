@@ -13,11 +13,8 @@ const prisma = {
   ] },
   organization: { groupBy: async () => [{ role: "SUPPLIER", _count: { _all: 2 } }] },
   invoice: {
-    groupBy: async () => [{ status: "LISTED", currency: "LKR", _count: { _all: 1 }, _sum: { amountMinor: 120000n } }],
-    findMany: async () => [{
-      id: "invoice-1", reference: "INV-1", status: "LISTED", currency: "LKR", amountMinor: 120000n,
-      createdAt: new Date("2026-12-11T00:00:00Z"), supplier: { name: "Supplier" }, buyer: { name: "Buyer" },
-    }],
+    groupBy: async () => [{ status: "LISTED", _count: { _all: 1 } }],
+    findMany: async () => [{ id: "invoice-1", supplierId: "supplier-1", buyerId: "buyer-1", listing: { offers: [{ lenderId: "lender-1" }] } }],
   },
   payment: { groupBy: async () => [] },
   offer: { count: async () => 3 },
@@ -32,9 +29,9 @@ describe("management summary", () => {
       assert.equal(summary.accounts.pending, 2);
       assert.equal(summary.organizations.total, 2);
       assert.equal(summary.invoices.total, 1);
-      assert.equal(summary.invoices.groups[0]?.amountMinor, "120000");
       assert.equal(summary.offers, 3);
-      assert.equal(summary.recentInvoices[0]?.amountMinor, "120000");
+      assert.deepEqual(summary.invoices.participationByRole, { SUPPLIER: 1, BUYER: 1, LENDER: 1 });
+      assert.equal("recentInvoices" in summary, false);
     }
   });
 

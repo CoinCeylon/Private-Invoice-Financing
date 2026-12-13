@@ -74,12 +74,47 @@ function AppShell({ role, account, onSignedOut }: AppShellProps) {
   const networks = useNetworkStatus()
   const [wallet, setWallet] = useState<WalletConnection>({ status: 'disconnected' })
   const [wallets, setWallets] = useState<InstalledWallet[] | null>(null)
+  const walletPreferenceKey = `invoice-veil-cardano-wallet:${account.id}`
+
+  useEffect(() => {
+    let active = true
+    let walletId: string | null = null
+    try {
+      walletId = localStorage.getItem(walletPreferenceKey)
+    } catch {
+      // Wallet reconnection remains available manually when storage is disabled.
+    }
+    if (!walletId) return () => { active = false }
+
+    void (async () => {
+      const choice = (await installedWallets()).find(({ id }) => id === walletId)
+      if (!active || !choice) return
+      setWallet({ status: 'connecting' })
+      try {
+        const connected = await connectWallet(choice)
+        if (account.cardanoAddress && connected.address !== account.cardanoAddress) {
+          throw new Error('The saved wallet does not match the Cardano wallet linked to this account.')
+        }
+        await authApi.bindCardanoWallet(connected.address)
+        if (active) setWallet({ status: 'connected', address: connected.address, label: connected.name, balance: formatAda(connected.lovelace) })
+      } catch {
+        if (active) setWallet({ status: 'disconnected' })
+      }
+    })()
+
+    return () => { active = false }
+  }, [account.cardanoAddress, account.id, walletPreferenceKey])
 
   async function connect(choice: InstalledWallet) {
     setWallet({ status: 'connecting' })
     try {
       const { address, name, lovelace } = await connectWallet(choice)
       await authApi.bindCardanoWallet(address)
+      try {
+        localStorage.setItem(walletPreferenceKey, choice.id)
+      } catch {
+        // The wallet stays connected for this session when storage is disabled.
+      }
       setWallet({ status: 'connected', address, label: name, balance: formatAda(lovelace) })
     } catch (error) {
       setWallet({ status: 'disconnected' })
@@ -145,7 +180,14 @@ function AppShell({ role, account, onSignedOut }: AppShellProps) {
               })
             }}
             onConnect={(choice) => void connect(choice)}
-            onDisconnect={() => setWallet({ status: 'disconnected' })}
+            onDisconnect={() => {
+              try {
+                localStorage.removeItem(walletPreferenceKey)
+              } catch {
+                // The current page still disconnects when storage is disabled.
+              }
+              setWallet({ status: 'disconnected' })
+            }}
           />
         </div>
       </header>

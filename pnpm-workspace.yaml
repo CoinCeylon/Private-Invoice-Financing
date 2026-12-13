@@ -1,6 +1,8 @@
 packages:
   - "apps/*"
   - "packages/*"
+overrides:
+  effect: 3.22.6
 allowBuilds:
   '@prisma/engines': true
   chacha-native: false

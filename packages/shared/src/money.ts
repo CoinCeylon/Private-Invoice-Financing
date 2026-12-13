@@ -9,6 +9,15 @@ export interface Money {
   currency: Currency;
 }
 
+/** Invoice values allowed for LKR invoices: Rs 5,000 through Rs 100,000,000. */
+export const lkrInvoiceAmountLimits = { minimumMinor: 500_000, maximumMinor: 10_000_000_000 } as const;
+
+export function isInvoiceAmountAllowed(amount: Money): boolean {
+  if (!Number.isSafeInteger(amount.minorUnits) || amount.minorUnits <= 0) return false;
+  return amount.currency !== "LKR" ||
+    (amount.minorUnits >= lkrInvoiceAmountLimits.minimumMinor && amount.minorUnits <= lkrInvoiceAmountLimits.maximumMinor);
+}
+
 export function isCurrency(value: unknown): value is Currency {
   return currencies.some((currency) => currency === value);
 }

@@ -93,12 +93,31 @@ class Session {
     const provider = await MidnightWalletProvider.withWallet(logger, env, wallet, seeds, keystore);
     await provider.start(false);
     logger.info(`Midnight wallet ${keystore.getBech32Address().asString()} syncing with ${config.networkId}...`);
-    await Rx.firstValueFrom(
-      wallet.state().pipe(
-        Rx.filter((state) => state.isSynced),
-        Rx.timeout({ first: config.syncTimeoutMs ?? 40 * 60_000 }),
-      ),
-    );
+    const state$ = wallet.state();
+    const progress = state$.pipe(Rx.throttleTime(60_000)).subscribe((state) => {
+      const shielded = state.shielded.progress;
+      const unshielded = state.unshielded.progress;
+      const dust = state.dust.progress;
+      logger.info({
+        synced: state.isSynced,
+        shielded: `${shielded.appliedIndex}/${shielded.highestRelevantWalletIndex} connected=${shielded.isConnected}`,
+        unshielded: `${unshielded.appliedId}/${unshielded.highestTransactionId} connected=${unshielded.isConnected} indexer=${unshielded.indexerLiveness._tag}`,
+        dust: `${dust.appliedIndex}/${dust.highestRelevantWalletIndex} connected=${dust.isConnected}`,
+      }, "Midnight wallet sync progress");
+    });
+    try {
+      await Rx.firstValueFrom(
+        state$.pipe(
+          Rx.filter((state) => state.isSynced),
+          Rx.timeout({ first: config.syncTimeoutMs ?? 3 * 60 * 60_000 }),
+        ),
+      );
+    } catch (error) {
+      await wallet.stop();
+      throw error;
+    } finally {
+      progress.unsubscribe();
+    }
     // Registers tNIGHT for DUST (fees) if the wallet has no DUST yet.
     const night = await waitForFunds(wallet, env, false, keystore);
     if (night === 0n) throw new Error("The Midnight wallet holds no tNIGHT; fund it from the faucet.");

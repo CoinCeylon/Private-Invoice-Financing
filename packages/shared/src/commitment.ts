@@ -41,7 +41,7 @@ export interface CommitmentFieldsV1 {
 
 /** Proof thresholds. The circuit hard-codes this table so a supplier cannot invent a lower one. */
 export const thresholds = {
-  MIN100K_LKR_V1: { id: "MIN100K_LKR_V1", code: 1, currency: "LKR", minimumMinor: 10_000_000n },
+  MIN5K_LKR_V1: { id: "MIN5K_LKR_V1", code: 1, currency: "LKR", minimumMinor: 500_000n },
   MIN1K_USD_V1: { id: "MIN1K_USD_V1", code: 2, currency: "USD", minimumMinor: 100_000n },
 } as const satisfies Record<string, { id: string; code: number; currency: Currency; minimumMinor: bigint }>;
 
@@ -49,7 +49,7 @@ export type ThresholdId = keyof typeof thresholds;
 
 /** The threshold an invoice is proven against is decided by its currency alone. */
 export function thresholdFor(currency: Currency): (typeof thresholds)[ThresholdId] {
-  return currency === "LKR" ? thresholds.MIN100K_LKR_V1 : thresholds.MIN1K_USD_V1;
+  return currency === "LKR" ? thresholds.MIN5K_LKR_V1 : thresholds.MIN1K_USD_V1;
 }
 
 export function dueDateDays(dueDate: string): number {

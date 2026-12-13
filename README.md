@@ -56,7 +56,7 @@ reported to have been financed more than once.
 | ---- | ----------------- | ----------------------------------------------------------------------------------------- |
 | 1    | Supplier          | Uploads the invoice. AI reads it.                                                         |
 | 2    | Buyer             | Checks the invoice against its order and receipt and says "yes, this is real".            |
-| 3    | Supplier          | **Midnight** proves "this invoice is at least LKR 100,000". The real amount stays secret. |
+| 3    | Supplier          | **Midnight** proves "this invoice is at least LKR 5,000". The real amount stays secret. |
 | 4    | Lenders           | See the proof and send sealed offers. They do **not** see the invoice or each other's offers. |
 | 5    | Supplier          | Picks the best offer. **Only that lender** sees the full invoice.                         |
 | 6    | Supplier + Lender | **Cardano** records the selected lender for the invoice.                                  |
@@ -75,7 +75,7 @@ Midnight can **prove something is true without showing the details**. This is ca
 
 > It's like proving you are over 18 **without** showing your birthday.
 
-**In our app:** Midnight proves _"this invoice is at least LKR 100,000"_. The real amount (LKR 120,000) stays
+**In our app:** Midnight proves _"this invoice is at least LKR 5,000"_. The real amount (LKR 120,000) stays
 hidden. Lenders trust this proof and quote without seeing the invoice. The proof is tied to a commitment (a hash
 of the invoice fields and a secret salt), so the chosen lender can later check that the documents it receives
 are exactly the ones that were proven.
@@ -125,7 +125,7 @@ suppliers first, then a second lender) and the numbers behind it:
 ## What works today
 
 **Live on test networks**
-- Midnight Preview: minimum-value contract `45931a69…6ec27c79`; LKR 120,000 proven against the LKR 100,000
+- Midnight Preview: deployed minimum-value contract `45931a69…6ec27c79` still uses the old LKR 100,000 threshold; redeploy the updated LKR 5,000 circuit before real proofs use the new minimum.
   threshold (tx `001165f7…daba2b85e`) and USD 2,500 against the USD 1,000 threshold (tx `001e3a17…7f919c7ea`);
   altered amounts and below-threshold invoices refused by the circuit. Full IDs in
   [`contracts/midnight/deployments/`](contracts/midnight/deployments).

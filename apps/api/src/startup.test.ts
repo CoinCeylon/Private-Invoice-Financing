@@ -61,7 +61,7 @@ describe("API startup", { skip: skipWithoutDatabase }, () => {
   it("clears proof and slip work that a restart interrupted, so people can try again", async () => {
     const id = await h.sample();
     const { prisma } = h.services;
-    const invoice = await prisma.invoice.update({ where: { reference: id }, data: { proofStage: "local", proofThresholdId: "MIN100K_LKR_V1" } });
+    const invoice = await prisma.invoice.update({ where: { reference: id }, data: { proofStage: "local", proofThresholdId: "MIN5K_LKR_V1" } });
     await prisma.payment.create({
       data: {
         invoiceId: invoice.id, kind: "BUYER_PAYMENT", fromId: invoice.buyerId, toId: invoice.supplierId,

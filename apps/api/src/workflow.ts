@@ -4,7 +4,7 @@
 // the mock. Status changes are compare-and-set (invoice-store.ts `transition`): two requests can never both
 // move an invoice out of the same status. Chain work runs through CardanoRegistry and MinimumValueProver.
 import {
-  actionRules, actionTypes, invoiceKey as invoiceKeyFor, isCurrency, lowConfidenceFields, randomHex32,
+  actionRules, actionTypes, invoiceKey as invoiceKeyFor, isCurrency, isInvoiceAmountAllowed, lowConfidenceFields, randomHex32,
   RegistryError, signAndSubmit, slipResult, thresholdFor,
 } from "@invoice-veil/shared";
 import type {
@@ -132,6 +132,12 @@ export function parseAction(value: unknown): InvoiceAction {
 
 function validAmount(amount: Money): boolean {
   return isCurrency(amount.currency) && Number.isSafeInteger(amount.minorUnits) && amount.minorUnits > 0;
+}
+
+function invoiceAmountMessage(currency: Currency): string {
+  return currency === "LKR"
+    ? "Enter an invoice amount from LKR 5,000.00 to LKR 100,000,000.00."
+    : amountMessage;
 }
 
 function isActor(actor: Actor, role: Role, invoice: InvoiceState, organizationId?: string): boolean {
@@ -299,7 +305,7 @@ async function runCheck(services: Services, invoice: InvoiceState): Promise<Chec
 // Actions
 
 async function submitForReview(services: Services, invoice: InvoiceState, fields: InvoiceFields, refused: string) {
-  requireThat(validAmount(fields.amount), () => invalidInput(amountMessage));
+  requireThat(validAmount(fields.amount) && isInvoiceAmountAllowed(fields.amount), () => invalidInput(invoiceAmountMessage(fields.amount.currency)));
   const invoiceNumber = fields.invoiceNumber.trim();
   requireThat(invoiceNumber.length > 0 && fields.invoiceNumber.length <= 50,
     () => invalidInput("Enter an invoice number up to 50 characters."));
@@ -426,7 +432,7 @@ async function linkToEntry(
 async function approve(services: Services, invoice: InvoiceState, action: Extract<InvoiceAction, { type: "approve" }>, refused: string) {
   const { prisma, chain } = services;
   requireThat(action.acceptedTerms, () => invalidInput("Accept the late-payment terms before signing."));
-  requireThat(validAmount(action.amount), () => invalidInput(amountMessage));
+  requireThat(validAmount(action.amount) && isInvoiceAmountAllowed(action.amount), () => invalidInput(invoiceAmountMessage(action.amount.currency)));
   requireThat(action.amount.currency === invoice.currency, () => invalidInput("The currency must match the invoice."));
   const { invoiceNumber, invoiceDocument } = invoice;
   requireThat(invoiceNumber && invoiceDocument, () => wrongStatus("The invoice has no confirmed number or document."));
@@ -536,7 +542,7 @@ async function generateProof(services: Services, invoice: InvoiceState, refused:
   requireThat(fields && salt && commitment, () => wrongStatus(refused));
   const { count } = await services.prisma.invoice.updateMany({
     where: { id: invoice.id, status: "AVAILABLE", proofStage: null },
-    data: { proofStage: "commitment", proofThresholdId: threshold.id },
+    data: { proofStage: "syncing", proofThresholdId: threshold.id },
   });
   requireThat(count === 1, () => wrongStatus(refused));
   services.jobs.run(`proof ${invoice.reference}`, () => prove(services, invoice.id, fields, salt, commitment, threshold.id));

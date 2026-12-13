@@ -127,7 +127,7 @@ export interface InvoiceState {
 }
 
 const reviewFields: readonly ReviewField[] = ["invoiceNumber", "amount", "termDays"];
-const proofStages: readonly ProofStage[] = ["commitment", "local", "chain", "complete"];
+const proofStages: readonly ProofStage[] = ["syncing", "commitment", "local", "chain", "complete"];
 
 export function isStatusCode(value: string): value is StatusCode {
   return Object.hasOwn(statusLabels, value);

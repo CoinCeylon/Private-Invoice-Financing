@@ -183,11 +183,11 @@ model Invoice {
   cardanoUtxoRef   String? @map("cardano_utxo_ref")
   /// RegistryState from @invoice-veil/shared: Available, Pledged, Defaulted, Closed, Cancelled.
   registryState    String? @map("registry_state")
-  /// ThresholdId from @invoice-veil/shared, e.g. MIN100K_LKR_V1.
+  /// ThresholdId from @invoice-veil/shared, e.g. MIN5K_LKR_V1.
   proofThresholdId String? @map("proof_threshold_id")
   /// Midnight transaction id (its format is the Midnight library's, so plain text).
   proofTxId        String? @map("proof_tx_id")
-  /// ProofStage in apps/web/src/lib/api.ts: commitment, local, chain, complete.
+  /// ProofStage in apps/web/src/lib/api.ts: syncing, commitment (legacy), local, chain, complete.
   proofStage       String? @map("proof_stage")
 
   supplier      Organization          @relation("SupplierInvoices", fields: [supplierId], references: [id])

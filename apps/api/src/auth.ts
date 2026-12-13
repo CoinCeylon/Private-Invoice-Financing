@@ -7,7 +7,7 @@ import { forbidden, invalidInput, notFound, requireThat } from "./errors.js";
 
 const scrypt = promisify(scryptCb);
 const sessionCookie = "invoice_veil_session";
-const sessionDays = 7;
+const sessionLifetimeMs = 60 * 60 * 1_000;
 const passwordMinLength = 12;
 
 export type AccountWithOrganization = UserAccount & { organization: { id: string; name: string; role: string } | null };
@@ -65,7 +65,7 @@ function tokenHash(token: string) {
 
 function setCookie(res: Response, token: string) {
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `${sessionCookie}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${sessionDays * 86400}${secure}`);
+  res.setHeader("Set-Cookie", `${sessionCookie}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(sessionLifetimeMs / 1_000)}${secure}`);
 }
 
 export function clearAuthCookie(res: Response) {
@@ -78,7 +78,9 @@ export async function accountForRequest(prisma: PrismaClient, req: Request): Pro
   if (!token) return null;
   const session = await prisma.authSession.findUnique({ where: { tokenHash: tokenHash(token) }, include: { user: { include: { organization: true } } } });
   if (!session) return null;
-  if (session.expiresAt <= new Date()) {
+  // Apply the one-hour absolute limit to older sessions too, which may have been created with a longer TTL.
+  const expiresAt = Math.min(session.expiresAt.getTime(), session.createdAt.getTime() + sessionLifetimeMs);
+  if (expiresAt <= Date.now()) {
     await prisma.authSession.delete({ where: { id: session.id } });
     return null;
   }
@@ -154,7 +156,7 @@ function password(value: unknown): string | null {
 async function newSession(prisma: PrismaClient, account: UserAccount, res: Response) {
   const token = randomBytes(32).toString("base64url");
   await prisma.authSession.create({ data: {
-    tokenHash: tokenHash(token), userId: account.id, expiresAt: new Date(Date.now() + sessionDays * 86_400_000),
+    tokenHash: tokenHash(token), userId: account.id, expiresAt: new Date(Date.now() + sessionLifetimeMs),
   } });
   setCookie(res, token);
 }
@@ -264,24 +266,39 @@ export async function adminAccounts(prisma: PrismaClient, actor: AccountWithOrga
 
 export async function managementSummary(prisma: PrismaClient, actor: AccountWithOrganization) {
   requireThat(actor.role === "ADMIN" || actor.role === "MANAGER", () => forbidden("Managers or admins only."));
-  const [accountGroups, organizationGroups, invoiceGroups, paymentGroups, offers, documents, recent] = await Promise.all([
+  const [accountGroups, organizationGroups, invoiceGroups, paymentGroups, offers, documents, invoiceParticipation] = await Promise.all([
     prisma.userAccount.groupBy({ by: ["role", "status"], _count: { _all: true } }),
     prisma.organization.groupBy({ by: ["role"], _count: { _all: true } }),
     prisma.invoice.groupBy({
       by: ["status", "currency"], where: { status: { not: "CANCELLED" } },
-      _count: { _all: true }, _sum: { amountMinor: true },
+      _count: { _all: true },
     }),
-    prisma.payment.groupBy({ by: ["kind", "currency"], _count: { _all: true }, _sum: { amountMinor: true } }),
+    prisma.payment.groupBy({ by: ["kind"], _count: { _all: true } }),
     prisma.offer.count(),
     prisma.document.count(),
     prisma.invoice.findMany({
-      take: 10, orderBy: { createdAt: "desc" },
-      select: {
-        id: true, reference: true, status: true, currency: true, amountMinor: true, createdAt: true,
-        supplier: { select: { name: true } }, buyer: { select: { name: true } },
-      },
+      where: { status: { not: "CANCELLED" } },
+      select: { id: true, supplierId: true, buyerId: true, listing: { select: { offers: { select: { lenderId: true } } } } },
     }),
   ]);
+  const participationByRole = { SUPPLIER: 0, BUYER: 0, LENDER: 0 };
+  const byOrganization = new Map<string, Set<string>>();
+  for (const invoice of invoiceParticipation) {
+    for (const [role, organizationId] of [["SUPPLIER", invoice.supplierId], ["BUYER", invoice.buyerId]] as const) {
+      const participated = byOrganization.get(`${role}:${organizationId}`) ?? new Set<string>();
+      participated.add(invoice.id);
+      byOrganization.set(`${role}:${organizationId}`, participated);
+    }
+    for (const lenderId of new Set(invoice.listing?.offers.map((offer) => offer.lenderId) ?? [])) {
+      const participated = byOrganization.get(`LENDER:${lenderId}`) ?? new Set<string>();
+      participated.add(invoice.id);
+      byOrganization.set(`LENDER:${lenderId}`, participated);
+    }
+  }
+  for (const [key, invoices] of byOrganization) {
+    const role = key.slice(0, key.indexOf(":")) as keyof typeof participationByRole;
+    participationByRole[role] += invoices.size;
+  }
   return {
     accounts: {
       total: accountGroups.reduce((sum, group) => sum + group._count._all, 0),
@@ -296,24 +313,17 @@ export async function managementSummary(prisma: PrismaClient, actor: AccountWith
     },
     invoices: {
       total: invoiceGroups.reduce((sum, group) => sum + group._count._all, 0),
+      participationByRole,
       groups: invoiceGroups.map((group) => ({
         status: group.status, currency: group.currency, count: group._count._all,
-        amountMinor: (group._sum.amountMinor ?? 0n).toString(),
       })),
     },
     payments: {
       total: paymentGroups.reduce((sum, group) => sum + group._count._all, 0),
-      groups: paymentGroups.map((group) => ({
-        kind: group.kind, currency: group.currency, count: group._count._all,
-        amountMinor: (group._sum.amountMinor ?? 0n).toString(),
-      })),
+      groups: paymentGroups.map((group) => ({ kind: group.kind, count: group._count._all })),
     },
     offers,
     documents,
-    recentInvoices: recent.map((invoice) => ({
-      ...invoice, amountMinor: invoice.amountMinor.toString(), createdAt: invoice.createdAt.toISOString(),
-      supplier: invoice.supplier.name, buyer: invoice.buyer.name,
-    })),
   };
 }
 

@@ -3,8 +3,8 @@
  * `pnpm acceptance` (after `pnpm compile` and `pnpm build` of @invoice-veil/shared).
  *
  * 1. Deploys a minimum-value contract, unless MIDNIGHT_CONTRACT_ADDRESS is set.
- * 2. Proves a fictional LKR 120,000 invoice against MIN100K_LKR_V1, then verify is true.
- * 3. Altered fields fail (commitment-mismatch) and LKR 80,000 fails (below-threshold), both in the library
+ * 2. Proves a fictional LKR 120,000 invoice against MIN5K_LKR_V1, then verify is true.
+ * 3. Altered fields fail (commitment-mismatch) and LKR 4,999.99 fails (below-threshold), both in the library
  *    and in the circuit itself (calling the backend directly, skipping the library's own checks).
  * Saves the results to contracts/midnight/deployments/<network>-minimum-value.json.
  *
@@ -80,12 +80,12 @@ interface Example {
 const examples: Record<"lkr" | "usd", Example> = {
   lkr: {
     currency: "LKR", invoiceNumber: "INV-2026-0042", amountMinor: 12_000_000n, alteredMinor: 15_000_000n,
-    lowMinor: 8_000_000n, thresholdId: "MIN100K_LKR_V1", otherThresholdId: "MIN1K_USD_V1",
-    label: "LKR 120,000", lowLabel: "LKR 80,000", fileSuffix: "",
+    lowMinor: 499_999n, thresholdId: "MIN5K_LKR_V1", otherThresholdId: "MIN1K_USD_V1",
+    label: "LKR 120,000", lowLabel: "LKR 4,999.99", fileSuffix: "",
   },
   usd: {
     currency: "USD", invoiceNumber: "INV-2026-0051", amountMinor: 250_000n, alteredMinor: 300_000n,
-    lowMinor: 50_000n, thresholdId: "MIN1K_USD_V1", otherThresholdId: "MIN100K_LKR_V1",
+    lowMinor: 50_000n, thresholdId: "MIN1K_USD_V1", otherThresholdId: "MIN5K_LKR_V1",
     label: "USD 2,500", lowLabel: "USD 500", fileSuffix: "-usd",
   },
 };

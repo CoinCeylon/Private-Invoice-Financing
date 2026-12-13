@@ -13,7 +13,7 @@ import { isStatusCode, transition } from "./invoice-store.js";
 /** Background jobs die with the process. Clear their "in progress" marks so people can try again. */
 export async function recoverInterruptedWork(prisma: PrismaClient): Promise<void> {
   await prisma.invoice.updateMany({
-    where: { proofStage: { in: ["commitment", "local", "chain"] } },
+    where: { proofStage: { in: ["syncing", "commitment", "local", "chain"] } },
     data: { proofStage: null, proofThresholdId: null },
   });
   await prisma.payment.updateMany({

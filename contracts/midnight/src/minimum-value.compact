@@ -30,7 +30,7 @@ export pure circuit commitmentOf(fields: InvoiceCommitmentV1): Bytes<32> {
   return persistentHash<InvoiceCommitmentV1>(fields);
 }
 
-// Hard-coded threshold table: 1 = MIN100K_LKR_V1 (LKR 100,000), 2 = MIN1K_USD_V1 (USD 1,000).
+// Hard-coded threshold table: 1 = MIN5K_LKR_V1 (LKR 5,000), 2 = MIN1K_USD_V1 (USD 1,000).
 // Amounts are minor units.
 circuit thresholdCurrency(thresholdCode: Uint<8>): Uint<8> {
   assert(thresholdCode == 1 || thresholdCode == 2, "unknown-threshold");
@@ -38,7 +38,7 @@ circuit thresholdCurrency(thresholdCode: Uint<8>): Uint<8> {
 }
 
 circuit thresholdMinimum(thresholdCode: Uint<8>): Uint<64> {
-  return thresholdCode == 1 ? 10000000 as Uint<64> : 100000 as Uint<64>;
+  return thresholdCode == 1 ? 500000 as Uint<64> : 100000 as Uint<64>;
 }
 
 export circuit proveMinimum(commitment: Bytes<32>, thresholdCode: Uint<8>): [] {

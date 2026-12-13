@@ -10,8 +10,8 @@ import { createMinimumValueProver, midnightConfigFromEnv } from "@invoice-veil/p
 
 const prover = createMinimumValueProver(midnightConfigFromEnv()); // or { backend: "memory" }
 const commitment = await prover.computeCommitment(fields, salt);  // pure, local
-const receipt = await prover.prove(commitment, fields, salt, "MIN100K_LKR_V1", (stage) => console.log(stage));
-const check = await prover.verify(commitment, "MIN100K_LKR_V1");  // reads the ledger only
+const receipt = await prover.prove(commitment, fields, salt, "MIN5K_LKR_V1", (stage) => console.log(stage));
+const check = await prover.verify(commitment, "MIN5K_LKR_V1");  // reads the ledger only
 await prover.close();                                             // stops the wallet
 ```
 
@@ -55,7 +55,7 @@ pnpm acceptance # testnet run, see below
 
 `pnpm acceptance` runs the Midnight half of the acceptance scenario (`docs/interfaces.md` § 8 step 2) on the
 network in `.env`: deploys a contract unless `MIDNIGHT_CONTRACT_ADDRESS` is set, proves a fictional LKR 120,000
-invoice, verifies it, and checks that an altered amount and LKR 80,000 are refused by the library and by the circuit
+invoice, verifies it, and checks that an altered amount and LKR 4,999.99 are refused by the library and by the circuit
 itself. Results go to `contracts/midnight/deployments/<network>-minimum-value.json`.
 
 **10 Dec 2026, Preview:** all checks passed.
@@ -64,7 +64,7 @@ itself. Results go to `contracts/midnight/deployments/<network>-minimum-value.js
 |---|---|
 | Contract | `45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79` |
 | Deploy tx | `00eeba7236a1abd23aac69948954af2edc4eb994d4807e5c5f082fae85659df2d9` |
-| Proof tx (LKR 120,000, `MIN100K_LKR_V1`) | `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
+| Historical proof tx (LKR 120,000, old `MIN100K_LKR_V1`) | `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
 | Timing | local proof 5 s, on chain 24 s; wallet sync before deploy about 14 min |
 
 **10 Dec 2026, Preview, USD (`pnpm acceptance --usd`, Phase 5):** all checks passed on the same contract. USD 2,500

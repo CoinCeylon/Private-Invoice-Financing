@@ -6,10 +6,12 @@ import { Field, Notice, Panel } from '../../components/ui/ledger'
 import type { BuyerInvoice } from '../../lib/api'
 import { amountIn, decimalAmount, formatMoney, parseMinorUnits } from '../../lib/money'
 import { DocumentTabs } from '../invoice/documents'
-import { positiveAmount } from '../invoice/forms'
+import { invoiceAmount } from '../invoice/forms'
 import type { InvoiceActions } from '../invoice/queries'
 
-const schema = z.object({ amount: positiveAmount, accepted: z.boolean().refine(Boolean, 'Accept the terms to sign.') })
+const schemaFor = (currency: 'LKR' | 'USD') => z.object({
+  amount: invoiceAmount(currency), accepted: z.boolean().refine(Boolean, 'Accept the terms to sign.'),
+})
 
 export function ApprovalReview({ invoice, actions }: { invoice: BuyerInvoice; actions: InvoiceActions }) {
   const { amount } = invoice.fields
@@ -18,8 +20,8 @@ export function ApprovalReview({ invoice, actions }: { invoice: BuyerInvoice; ac
   const receiptAmount = documents.deliveryReceipt.fields.amount
   const sameCurrency = amount.currency === orderAmount.currency && amount.currency === receiptAmount.currency
   const mismatch = !sameCurrency || amount.minorUnits !== orderAmount.minorUnits || amount.minorUnits !== receiptAmount.minorUnits
-  const { register, handleSubmit, setValue, formState: { errors } } = useForm<z.infer<typeof schema>>({
-    resolver: zodResolver(schema),
+  const { register, handleSubmit, setValue, formState: { errors } } = useForm<z.infer<ReturnType<typeof schemaFor>>>({
+    resolver: zodResolver(schemaFor(amount.currency)),
     defaultValues: { amount: decimalAmount(amount), accepted: false },
   })
 
@@ -42,9 +44,10 @@ export function ApprovalReview({ invoice, actions }: { invoice: BuyerInvoice; ac
             <div><dt>Purchase order</dt><dd className="mono">{formatMoney(orderAmount)}</dd></div>
             <div><dt>Delivery receipt</dt><dd className="mono">{formatMoney(receiptAmount)}</dd></div>
           </dl>
-          <Field label={`Approved amount in ${amount.currency}`} name="approved-amount" error={errors.amount?.message}>
+          <Field label={`Approved amount in ${amount.currency}`} name="approved-amount" error={errors.amount?.message}
+            hint={amount.currency === 'LKR' ? 'Allowed range: LKR 5,000.00 to LKR 100,000,000.00.' : undefined}>
             <input id="approved-amount" inputMode="decimal" className="mono"
-              aria-invalid={Boolean(errors.amount)} aria-describedby={errors.amount ? 'approved-amount-error' : undefined}
+              aria-invalid={Boolean(errors.amount)} aria-describedby={errors.amount ? 'approved-amount-error' : amount.currency === 'LKR' ? 'approved-amount-hint' : undefined}
               {...register('amount')} />
           </Field>
           {mismatch && sameCurrency && orderAmount.minorUnits === receiptAmount.minorUnits && (

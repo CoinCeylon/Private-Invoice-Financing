@@ -135,8 +135,8 @@ The TypeScript versions are in `packages/shared/src`, with working fakes in `pac
 
 - [x] `contracts/midnight`: example contract compiles with `compact compile`
 - [x] Test wallet funded from the Midnight faucet, example deployed with Midnight.js and the local proof server
-- [x] Minimum-value circuit with `MIN100K_LKR_V1`
-- [x] Tests: LKR 120,000 passes, LKR 80,000 fails, altered fields fail
+- [x] Minimum-value circuit with `MIN5K_LKR_V1`
+- [x] Original threshold tests: LKR 120,000 passes, LKR 80,000 fails, altered fields fail
 - [x] `packages/proof-verifier` implements `MinimumValueProver` (prove and verify) exactly as agreed
 - [x] Standalone script runs the Midnight half of the acceptance scenario on testnet; contract address and transaction IDs saved
 - [x] `computeCommitment` matches the circuit byte for byte (test it against a value computed inside Compact)
