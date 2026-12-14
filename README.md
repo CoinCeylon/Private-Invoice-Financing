@@ -5,7 +5,8 @@ chosen lender gets the documents, and the same invoice can never be financed twi
 
 **UniHack 2026** · Digital Finance & Real-World Assets · Cardano + Midnight · Apache 2.0
 
-- **Demo video (2–4 min):** _link to be added_ <!-- TODO: add the video URL before submitting -->
+- **Demo recording:** [`Demo Video.mp3`](<Demo%20Video.mp3>)
+- **Demo video:** [![Watch the Invoice-Veil demo](https://img.youtube.com/vi/r0ZL5nyRLlM/hqdefault.jpg)](https://youtu.be/r0ZL5nyRLlM)
 - **Project document:** [`docs/PROJECT.md`](docs/PROJECT.md): users, architecture, privacy model, business model, evidence and limits
 
 All companies, people and invoices in this repository are fictional. Both blockchains are test networks. This
