@@ -19,7 +19,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.scripts.json",
-    "acceptance": "tsx scripts/acceptance.ts"
+    "acceptance": "tsx scripts/acceptance.ts",
+    "deploy:current": "tsx scripts/deploy-current.ts"
   },
   "dependencies": {
     "@invoice-veil/shared": "workspace:*",

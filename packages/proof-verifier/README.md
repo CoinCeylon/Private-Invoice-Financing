@@ -73,7 +73,10 @@ for USD and false for LKR; an altered amount, USD 500 and the LKR threshold (`wr
 library and by the circuit. Its `secondsToLocalProof` (916 s) includes the first wallet sync, because no deploy ran
 first; proving itself took about 20 s. Details in `contracts/midnight/deployments/preview-minimum-value-usd.json`.
 
-To use this contract, set `MIDNIGHT_CONTRACT_ADDRESS=45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79`.
+The address above is historical and uses the old LKR minimum. It is incompatible with the current
+`MIN5K_LKR_V1` circuit and must not be configured for new proofs. Deploy the current circuit to Preview,
+verify its contract address, then set `MIDNIGHT_CONTRACT_ADDRESS` to that new address. Keep the historical
+deployment manifests unchanged as evidence.
 
 ## Differences from `docs/interfaces.md` (for P1)
 

@@ -34,6 +34,13 @@ export function toProofError(error: unknown, stage: "proving" | "submitting"): P
   const detail = describe(error);
   const circuitCode = circuitCodes.find((code) => detail.includes(code));
   if (circuitCode) return new ProofError(circuitCode, messages[circuitCode], detail);
+  if (/not the expected contract type|deployed verifier key differs/i.test(detail)) {
+    return new ProofError(
+      "submit-failed",
+      "The deployed Midnight contract does not match this proof circuit. Configure a matching contract address.",
+      detail,
+    );
+  }
   if (stage === "proving" || /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|proof server|fetch failed/i.test(detail)) {
     return new ProofError("proof-server-unavailable", "The Midnight proof server could not be reached.", detail);
   }

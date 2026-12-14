@@ -27,6 +27,16 @@ async function expectProofError(promise: Promise<unknown>, code: string): Promis
   expect((error as ProofError).code).toBe(code);
 }
 
+describe("Midnight error classification", () => {
+  it("reports a deployed verifier mismatch as a contract configuration failure", () => {
+    const error = toProofError(new Error(
+      "The contract is not the expected contract type. Deployed verifier key differs from the local one: proveMinimum.",
+    ), "proving");
+    expect(error.code).toBe("submit-failed");
+    expect(error.message).toMatch(/deployed Midnight contract does not match/i);
+  });
+});
+
 // The scenario FakeProver passes (docs/interfaces.md § 8 step 2), run on both.
 const provers: [string, () => MinimumValueProver][] = [
   ["FakeProver", () => new FakeProver()],
