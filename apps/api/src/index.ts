@@ -44,6 +44,26 @@ if (!chain.unavailableReason) setInterval(() => {
 }, indexerIntervalMs).unref();
 
 const port = Number(process.env.PORT ?? 4000);
-createApp(services, { extractionUrl, trustProxy: parseTrustProxy(process.env.TRUST_PROXY) }).listen(port, () => {
+const server = createApp(services, { extractionUrl, trustProxy: parseTrustProxy(process.env.TRUST_PROXY) }).listen(port, () => {
   console.log(`API listening on http://localhost:${port} (CHAIN_MODE=${mode})`);
 });
+
+if (mode === "real" && !chain.unavailableReason && "warmup" in chain.prover && typeof chain.prover.warmup === "function") {
+  void chain.prover.warmup().catch((error: unknown) => console.error("Midnight wallet startup failed:", error));
+}
+
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  server.close();
+  try {
+    if (!chain.unavailableReason && "close" in chain.prover && typeof chain.prover.close === "function") {
+      await chain.prover.close();
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+process.once("SIGTERM", () => { void shutdown(); });
+process.once("SIGINT", () => { void shutdown(); });

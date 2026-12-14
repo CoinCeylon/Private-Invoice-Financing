@@ -8,6 +8,10 @@ export interface SubmittedProof {
 
 export interface ProofBackend {
   readonly contractAddress: string;
+  warmup?(): Promise<void>;
+  status?(): Promise<unknown>;
+  registrationPlan?(): Promise<unknown>;
+  approveRegistration?(planId: unknown, confirmation: unknown): Promise<unknown>;
   /**
    * Runs `proveMinimum` with `fields` as the private witness, proves it and records it.
    * Calls `onLocalProof` once the proof exists, before it is submitted.

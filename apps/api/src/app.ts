@@ -127,6 +127,7 @@ export function createApp(services: Services, options: AppOptions = {}): express
     const live = services.chain.mode === "real";
     let cardano: "up" | "down" | "unknown" | "simulated" | "setup" = live ? "down" : "simulated";
     let midnight: "up" | "down" | "unknown" | "simulated" | "setup" = live ? "down" : "simulated";
+    let midnightProviders: { proofServer: "up" | "down"; indexer: "up" | "down"; node: "up" | "down" } | null = null;
     if (live && services.chain.unavailableReason) {
       cardano = "setup";
       midnight = "setup";
@@ -137,21 +138,32 @@ export function createApp(services: Services, options: AppOptions = {}): express
       } catch { cardano = "down"; }
       try {
         const config = midnightConfigFromEnv();
-        const timeout = AbortSignal.timeout(2_500);
-        const results = await Promise.all([
-          fetch(config.proofServerUrl, { signal: timeout }),
-          fetch(config.indexerUrl, { signal: AbortSignal.timeout(2_500) }),
-          fetch(config.nodeUrl, { signal: AbortSignal.timeout(2_500) }),
+        const probe = async (url: string): Promise<"up" | "down"> => {
+          try { return (await fetch(url, { signal: AbortSignal.timeout(2_500) })).status < 500 ? "up" : "down"; }
+          catch { return "down"; }
+        };
+        const [proofServer, indexer, node] = await Promise.all([
+          probe(config.proofServerUrl), probe(config.indexerUrl), probe(config.nodeUrl),
         ]);
+        midnightProviders = { proofServer, indexer, node };
         // These services do not expose a shared health route. A 405 at the GraphQL or node root
         // means the host is reachable and rejected only the probe method; 5xx is an outage.
-        midnight = results.every((response) => response.status < 500) ? "up" : "down";
+        midnight = Object.values(midnightProviders).every((status) => status === "up") ? "up" : "down";
       } catch { midnight = "down"; }
     }
+    let walletStatus: Record<string, unknown> | null = null;
+    if (live && !services.chain.unavailableReason && "status" in services.chain.prover &&
+      typeof services.chain.prover.status === "function") {
+      try { walletStatus = await services.chain.prover.status() as Record<string, unknown>; }
+      catch { walletStatus = { phase: "error", proofReady: false, error: "wallet status unavailable" }; }
+    }
+    if (walletStatus && midnight !== "up") walletStatus = { ...walletStatus, proofReady: false };
     res.json({
       timestamp: new Date().toISOString(),
       cardano,
       midnight,
+      midnightProviders,
+      midnightWallet: walletStatus,
       gemini: extraction === "up" ? "up" : "down",
       chainMode: services.chain.mode,
       chainReason: services.chain.unavailableReason ?? null,
@@ -213,6 +225,22 @@ export function createApp(services: Services, options: AppOptions = {}): express
   app.get("/management/summary", async (req, res) => {
     const actor = await requireAccount(prisma, req);
     res.json(await managementSummary(prisma, actor));
+  });
+  app.get("/management/midnight/registration-plan", async (req, res) => {
+    const actor = await requireAccount(prisma, req);
+    requireThat(actor.role === "ADMIN" && actor.status === "ACTIVE", () => forbidden("An active administrator is required."));
+    requireThat(services.chain.mode === "real" && !services.chain.unavailableReason, () => forbidden("A real Midnight wallet is required."));
+    const prover = services.chain.prover;
+    requireThat("registrationPlan" in prover && typeof prover.registrationPlan === "function", () => forbidden("Registration planning is unavailable."));
+    res.json(await prover.registrationPlan());
+  });
+  app.post("/management/midnight/registration", async (req, res) => {
+    const actor = await requireAccount(prisma, req);
+    requireThat(actor.role === "ADMIN" && actor.status === "ACTIVE", () => forbidden("An active administrator is required."));
+    requireThat(services.chain.mode === "real" && !services.chain.unavailableReason, () => forbidden("A real Midnight wallet is required."));
+    const prover = services.chain.prover;
+    requireThat("approveRegistration" in prover && typeof prover.approveRegistration === "function", () => forbidden("Registration is unavailable."));
+    res.json(await prover.approveRegistration(req.body?.planId, req.body?.confirmation));
   });
   app.post("/management/managers", async (req, res) => {
     const actor = await requireAccount(prisma, req);

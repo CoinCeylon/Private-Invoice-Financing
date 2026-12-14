@@ -23,6 +23,7 @@ import { AccountStatusPage, AuthPage, accountRoleLabel, workspaceRole } from './
 import { ManagementDashboard } from './management-dashboard'
 import { authApi } from '../lib/auth-api'
 import type { Account } from '../lib/auth-api'
+import { midnightReadiness, type NetworkStatus } from './network-readiness'
 
 interface AppShellProps {
   role: Role
@@ -31,7 +32,6 @@ interface AppShellProps {
 }
 
 type Theme = 'light' | 'dark'
-type NetworkStatus = 'checking' | 'up' | 'down' | 'simulated' | 'unknown' | 'setup'
 
 function useNetworkStatus() {
   const [status, setStatus] = useState({ cardano: 'checking' as NetworkStatus, midnight: 'checking' as NetworkStatus, gemini: 'checking' as NetworkStatus })
@@ -42,7 +42,7 @@ function useNetworkStatus() {
         const response = await fetch('/api/health/networks')
         if (!response.ok) throw new Error('health unavailable')
         const value = await response.json()
-        if (active) setStatus({ cardano: value.cardano, midnight: value.midnight, gemini: value.gemini })
+        if (active) setStatus({ cardano: value.cardano, midnight: midnightReadiness(value), gemini: value.gemini })
       } catch {
         if (active) setStatus({ cardano: 'down', midnight: 'down', gemini: 'down' })
       }
@@ -55,7 +55,9 @@ function useNetworkStatus() {
 }
 
 function NetworkRow({ label, status, ai = false }: { label: string; status: NetworkStatus; ai?: boolean }) {
-  const wording = status === 'up' ? 'Live' : status === 'down' ? 'Unavailable' : status === 'setup' ? 'Setup required' : status === 'simulated' ? 'Simulated' : status === 'unknown' ? 'Not verified' : 'Checking'
+  const wording = status === 'up' ? (label === 'Midnight' ? 'Ready' : 'Live') : status === 'down' ? 'Unavailable' : status === 'setup' ? 'Setup required' :
+    status === 'simulated' ? 'Simulated' : status === 'unknown' ? 'Not verified' : status === 'syncing' ? 'Syncing' :
+      status === 'funding' ? 'Funding needed' : status === 'binding' ? 'Checking contract' : 'Checking'
   return <span title={`${label}: ${wording}`} aria-label={`${label}: ${wording}`}><span className={`network-node${ai ? ' network-node--ai' : ''} network-node--${status}`} aria-hidden="true" />{label}<small className="network-state">{wording}</small></span>
 }
 

@@ -20,6 +20,11 @@ export interface MidnightProverConfig {
   logger?: Logger;
   /** How long the first wallet sync may take. Default three hours. */
   syncTimeoutMs?: number;
+  walletStateDir?: string;
+  /** Change this when the indexer database is redeployed or reindexed. */
+  indexerDeploymentId?: string;
+  /** Explicit assertion that this service owns and can verify the indexer database deployment. */
+  indexerOwned?: boolean;
 }
 
 export type ProverConfig = MidnightProverConfig | { backend: "memory" };
@@ -68,5 +73,8 @@ export function midnightConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Mid
     proofServerUrl: read("PROOF_SERVER_URL") ?? read("MIDNIGHT_PROOF_SERVER_URL") ?? "http://localhost:6300",
     walletSeed,
     contractAddress: read("MIDNIGHT_CONTRACT_ADDRESS"),
+    walletStateDir: read("MIDNIGHT_WALLET_STATE_DIR"),
+    indexerDeploymentId: read("MIDNIGHT_INDEXER_DEPLOYMENT_ID"),
+    indexerOwned: read("MIDNIGHT_INDEXER_OWNED") === "true",
   };
 }

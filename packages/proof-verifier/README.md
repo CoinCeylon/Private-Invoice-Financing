@@ -74,9 +74,12 @@ library and by the circuit. Its `secondsToLocalProof` (916 s) includes the first
 first; proving itself took about 20 s. Details in `contracts/midnight/deployments/preview-minimum-value-usd.json`.
 
 The address above is historical and uses the old LKR minimum. It is incompatible with the current
-`MIN5K_LKR_V1` circuit and must not be configured for new proofs. Deploy the current circuit to Preview,
-verify its contract address, then set `MIDNIGHT_CONTRACT_ADDRESS` to that new address. Keep the historical
-deployment manifests unchanged as evidence.
+`MIN5K_LKR_V1` circuit. The updated contract was deployed to Preview on 14 Dec 2026 at
+`8eed170f839f854c183b3bed9764d6fb40ab9359e49de80b3a71aca14ee6f198` (deployment tx
+`008af6bc43e738be9597900323b82b53967679a771d58e3366863e5168be611fd7`). A proof for
+`MIN5K_LKR_V1` is recorded there in tx `0057889fba70604e13feb5d41969f8160dc031920d69f6e0760935ed1570d7561d`;
+the running API verified that commitment through the live indexer on 14 Dec. Configure
+`MIDNIGHT_CONTRACT_ADDRESS` to the updated address. The historical manifests remain unchanged on this branch.
 
 ## Differences from `docs/interfaces.md` (for P1)
 
@@ -88,9 +91,24 @@ deployment manifests unchanged as evidence.
 
 ## Known limits
 
-- The first wallet sync takes 15 to 25 minutes on Preview; the API should create the prover once at start-up and
-  keep it. `prove` waits for the sync on its first call.
-- The supplier wallet needs tNIGHT; DUST registration for fees is automatic.
+- The API starts one wallet at process startup and checkpoints shielded, unshielded and DUST state every minute,
+  including while syncing. The app Compose profile keeps checkpoints in a node-owned, mode 0700 volume directory;
+  checkpoint files are mode 0600. Checkpoint restore requires an indexer whose database deployment identity the
+  operator can verify and set as `MIDNIGHT_INDEXER_DEPLOYMENT_ID`, with `MIDNIGHT_INDEXER_OWNED=true`. The public Preview indexer exposes no documented
+  deployment identity, so its saved cursors are not restored even when a local marker is set. An operator chosen
+  label alone cannot establish that event IDs still refer to the same events after a provider rebuild.
+- The first Preview sync still replays required events. SDK 2.0.1 has a ledger 9 DUST history option documented for
+  Preprod and Mainnet, but no verified Preview shortcut is enabled here. Restores resume from their saved position
+  and still check the indexer and node before proof readiness.
+- The wallet needs tNIGHT and DUST for proof fees. The API reports funding separately and does not automatically
+  register NIGHT UTXOs. An active administrator can inspect `GET /management/midnight/registration-plan` after wallet
+  sync. It reports NIGHT STAR, unregistered UTxOs and an SDK estimated fee in DUST SPECK without signing. To approve,
+  POST its five-minute `planId` with `confirmation: "REGISTER_NIGHT_ON_PREVIEW"` to
+  `/management/midnight/registration`. That signs and submits one registration, waits for the synced wallet to observe
+  registered NIGHT and DUST, and records a durable pending marker. A submission with an uncertain outcome is never
+  retried automatically; review it on-chain and clear the marker only after reconciliation.
+- `/health/networks` reports `midnightWallet` with sync positions, funding and proof readiness. Reachable Midnight
+  endpoints alone do not mean a proof can be made.
 - Midnight.js logs "Executing an Effect versioned 3.22.6 with a Runtime of version 3.20.0" warnings because the
   workspace has two `effect` versions; harmless in the run above.
 - Built on the Midnight testkit's wallet helpers, which Midnight labels for test environments.
