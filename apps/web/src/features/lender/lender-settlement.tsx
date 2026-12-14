@@ -73,7 +73,12 @@ export function LenderSettlement({ invoice, financing, balance, actions }: {
     <Panel title="Settlement" subtitle={receipt ? undefined : "Check your bank account before confirming the buyer’s transfer."}>
       {!payment && <Notice title="Waiting for payment instructions">The buyer can retrieve the instructions after the advance is sent.</Notice>}
       {slip && <SlipResult slip={slip} />}
-      {canConfirm && <ConfirmTransfer payment={payment} status={invoice.status} actions={actions} />}
+      {canConfirm && <>
+        {slip?.result === 'mismatch' && <Notice tone="warning" title="Review the transfer yourself">
+          The slip details do not match automatically. Check your bank account and submit the amount received and arrival date below.
+        </Notice>}
+        <ConfirmTransfer payment={payment} status={invoice.status} actions={actions} />
+      </>}
       {receipt && <Notice title="Transfer confirmed">
         <span className="mono">{formatMoney(receipt.amount)}</span> received on {formatDate(receipt.arrivalDate)}.
       </Notice>}

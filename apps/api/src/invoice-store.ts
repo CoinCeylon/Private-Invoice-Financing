@@ -58,6 +58,7 @@ export interface BuyerPaymentState extends PaymentState {
     reference: string | null;
     result: "pending" | "match" | "mismatch" | null;
     reasons: string[];
+    corrected: boolean;
   };
   arrivedOn: string | null;
 }
@@ -249,6 +250,7 @@ export function toInvoiceState(row: InvoiceRow): InvoiceState {
         reference: buyer.slipReference,
         result: slipResult(buyer.slipResult),
         reasons: buyer.slipReasons,
+        corrected: buyer.slipReasons.some((reason) => reason.startsWith("Buyer corrected")),
       },
       arrivedOn: buyer.arrivedOn ? isoDay(buyer.arrivedOn) : null,
     } : null,

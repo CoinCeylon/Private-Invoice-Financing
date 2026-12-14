@@ -234,6 +234,7 @@ function paymentSlip(invoice: InvoiceState): PaymentSlip | null {
     reference: slip.reference,
     result: slip.result ?? "pending",
     reasons: slip.reasons,
+    corrected: slip.corrected,
   };
 }
 

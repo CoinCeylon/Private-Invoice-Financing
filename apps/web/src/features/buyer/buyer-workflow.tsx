@@ -56,7 +56,7 @@ export function BuyerWorkflow({ invoice, actions }: { invoice: BuyerInvoice; act
         Late-payment penalty <span className="mono">{formatMoney(invoice.late.penalty)}</span>.
       </Notice>}
       {invoice.instruction && invoice.status !== 'Defaulted' && (invoice.slip || !invoice.confirmedPayment) && (
-        <SlipUpload slip={invoice.slip} actions={actions} canUpload={!invoice.confirmedPayment} />
+        <SlipUpload slip={invoice.slip} currency={invoice.instruction.amount.currency} actions={actions} canUpload={!invoice.confirmedPayment} />
       )}
       {invoice.confirmedPayment && <Notice title="Payment confirmed by the lender">
         <span className="mono">{formatMoney(invoice.confirmedPayment.amount)}</span> received on {formatDate(invoice.confirmedPayment.arrivalDate)}.

@@ -37,7 +37,7 @@ export const openPaymentStatusCodes: StatusCode[] = [
 /** Same strings as `InvoiceAction["type"]` in apps/web/src/lib/api.ts. */
 export const actionTypes = [
   "submit-for-review", "approve", "generate-proof", "list", "quote", "select-offer", "sign-pledge",
-  "send-advance", "instruct-payment", "upload-slip", "confirm-payment", "report-not-received", "send-balance",
+  "send-advance", "instruct-payment", "upload-slip", "correct-slip", "confirm-payment", "report-not-received", "send-balance",
 ] as const;
 export type ActionType = (typeof actionTypes)[number];
 
@@ -75,6 +75,7 @@ export const actionRules: Record<ActionType, ActionRule> = {
   "upload-slip": {
     actor: "buyer", from: openPaymentStatusCodes, to: "SLIP_UPLOADED", then: "PAID_BY_BUYER_AWAITING_LENDER",
   },
+  "correct-slip": { actor: "buyer", from: ["SLIP_UPLOADED"], to: "SLIP_UPLOADED" },
   "confirm-payment": { actor: "selected-lender", from: openPaymentStatusCodes, to: "PAYMENT_CONFIRMED" },
   "report-not-received": {
     actor: "selected-lender", from: openPaymentStatusCodes.filter((code) => code !== "DISPUTED"), to: "DISPUTED",

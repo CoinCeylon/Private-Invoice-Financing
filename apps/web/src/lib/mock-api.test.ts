@@ -133,3 +133,25 @@ describe('mock invoice workflow', () => {
     expect(await api.getInvoice('supplier', sampleId)).toMatchObject({ proofMinimum: amountIn('LKR', 500_000) })
   })
 })
+
+it('lets the buyer correct an unreadable slip before lender confirmation', async () => {
+  let time = Date.parse('2026-11-21T12:00:00Z')
+  const api = createMockApi({ latency: 0, now: () => time })
+  const id = sampleId
+  await api.act('supplier', id, { type: 'select-offer', lender: offerA.lender })
+  await api.act(offerA.lender, id, { type: 'sign-pledge' })
+  time += 3100
+  await api.act(offerA.lender, id, { type: 'send-advance' })
+  await api.act('buyer', id, { type: 'instruct-payment' })
+  await api.act('buyer', id, { type: 'upload-slip', source: { kind: 'demo', matches: false } })
+  const mismatched = await api.getInvoice('buyer', id)
+  if (mismatched?.viewer !== 'buyer' || !mismatched.slip) throw new Error('Buyer fixture is missing.')
+  time += 1300
+  const afterCheck = await api.getInvoice('buyer', id)
+  if (afterCheck?.viewer !== 'buyer' || !afterCheck.slip || !afterCheck.instruction) throw new Error('Payment fixture is missing.')
+  await api.act('buyer', id, { type: 'correct-slip', amount: afterCheck.instruction.amount, reference: afterCheck.instruction.reference })
+  const corrected = await api.getInvoice('buyer', id)
+  expect(corrected?.status).toBe('Paid by buyer – awaiting lender')
+  if (corrected?.viewer !== 'buyer') throw new Error('Corrected buyer fixture is missing.')
+  expect(corrected.slip?.corrected).toBe(true)
+})
