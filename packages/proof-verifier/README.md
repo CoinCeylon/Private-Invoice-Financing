@@ -58,7 +58,19 @@ network in `.env`: deploys a contract unless `MIDNIGHT_CONTRACT_ADDRESS` is set,
 invoice, verifies it, and checks that an altered amount and LKR 4,999.99 are refused by the library and by the circuit
 itself. Results go to `contracts/midnight/deployments/<network>-minimum-value.json`.
 
-**10 Dec 2026, Preview:** all checks passed.
+**14 Dec 2026, Preview, LKR 5,000 minimum:** all checks passed. This is the contract the app uses.
+
+| | |
+|---|---|
+| Contract | `8eed170f839f854c183b3bed9764d6fb40ab9359e49de80b3a71aca14ee6f198` |
+| Deploy tx | `008af6bc43e738be9597900323b82b53967679a771d58e3366863e5168be611fd7` |
+| Proof tx (LKR 120,000, `MIN5K_LKR_V1`) | `0057889fba70604e13feb5d41969f8160dc031920d69f6e0760935ed1570d7561d` |
+| Timing | local proof 5 s, on chain 24 s; wallet sync before deploy about 73 min |
+
+Altered amount, LKR 4,999.99 and the USD threshold were refused by the library and by the circuit. Details in
+`contracts/midnight/deployments/preview-minimum-value.json`.
+
+**10 Dec 2026, Preview, earlier contract with the LKR 100,000 minimum:** all checks passed.
 
 | | |
 |---|---|
@@ -73,7 +85,7 @@ for USD and false for LKR; an altered amount, USD 500 and the LKR threshold (`wr
 library and by the circuit. Its `secondsToLocalProof` (916 s) includes the first wallet sync, because no deploy ran
 first; proving itself took about 20 s. Details in `contracts/midnight/deployments/preview-minimum-value-usd.json`.
 
-To use this contract, set `MIDNIGHT_CONTRACT_ADDRESS=45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79`.
+To use the current contract, set `MIDNIGHT_CONTRACT_ADDRESS=8eed170f839f854c183b3bed9764d6fb40ab9359e49de80b3a71aca14ee6f198`.
 
 ## Differences from `docs/interfaces.md` (for P1)
 

@@ -125,8 +125,9 @@ suppliers first, then a second lender) and the numbers behind it:
 ## What works today
 
 **Live on test networks**
-- Midnight Preview: deployed minimum-value contract `45931a69…6ec27c79` still uses the old LKR 100,000 threshold; redeploy the updated LKR 5,000 circuit before real proofs use the new minimum.
-  threshold (tx `001165f7…daba2b85e`) and USD 2,500 against the USD 1,000 threshold (tx `001e3a17…7f919c7ea`);
+- Midnight Preview: minimum-value contract `8eed170f…4ee6f198` with the LKR 5,000 minimum (14 Dec). LKR 120,000 proven
+  against it (tx `0057889f…1570d7561d`), and an invoice from the running app proven end to end (tx `004898d2…7723656d`).
+  The earlier LKR 100,000 contract `45931a69…6ec27c79` proved USD 2,500 against the USD 1,000 threshold (tx `001e3a17…7f919c7ea`);
   altered amounts and below-threshold invoices refused by the circuit. Full IDs in
   [`contracts/midnight/deployments/`](contracts/midnight/deployments).
 - Cardano Preprod: registry policy `a0e5aa37dedff28124083196c03f060731bffab473ba1827febad78c`. Register, amend,

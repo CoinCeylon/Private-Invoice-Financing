@@ -320,7 +320,10 @@ before any real use.
 
 | What | Where | Evidence |
 |---|---|---|
-| Minimum-value contract deployed | Midnight Preview | contract `45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79` |
+| Minimum-value contract with the LKR 5,000 minimum deployed (14 Dec) | Midnight Preview | contract `8eed170f839f854c183b3bed9764d6fb40ab9359e49de80b3a71aca14ee6f198`, deploy tx `008af6bc43e738be9597900323b82b53967679a771d58e3366863e5168be611fd7` |
+| LKR 120,000 proven against `MIN5K_LKR_V1` (local proof 5 s, on chain 24 s) | Midnight Preview | tx `0057889fba70604e13feb5d41969f8160dc031920d69f6e0760935ed1570d7561d` |
+| Invoice from the running app registered on Cardano and proven on Midnight (status Eligible) | Midnight Preview | tx `004898d25f52f1a0a8e2841badc614d8654c57675a7ced1ea3c490b9f47723656d` |
+| Earlier minimum-value contract with the LKR 100,000 minimum (10 Dec) | Midnight Preview | contract `45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79` |
 | LKR 120,000 proven against the old `MIN100K_LKR_V1` threshold (local proof 5 s, on chain 24 s) | Midnight Preview | tx `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
 | USD 2,500 proven against `MIN1K_USD_V1` | Midnight Preview | tx `001e3a1747a626a5bf55ca58745c378011a5b86e13658d11cb1c3aed97f919c7ea` |
 | Altered amount, LKR 80,000 and wrong currency refused by the old circuit | Midnight Preview | [`contracts/midnight/deployments/`](../contracts/midnight/deployments) |

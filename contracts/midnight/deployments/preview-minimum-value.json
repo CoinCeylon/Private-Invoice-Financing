@@ -1,27 +1,30 @@
 {
   "network": "preview",
   "contract": "minimum-value",
-  "contractAddress": "45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79",
-  "deployTxId": "00eeba7236a1abd23aac69948954af2edc4eb994d4807e5c5f082fae85659df2d9",
+  "contractAddress": "8eed170f839f854c183b3bed9764d6fb40ab9359e49de80b3a71aca14ee6f198",
+  "deployTxId": "008af6bc43e738be9597900323b82b53967679a771d58e3366863e5168be611fd7",
   "proof": {
-    "thresholdId": "MIN100K_LKR_V1",
-    "commitment": "5d0b5d25d0a9feabe8faed6f1dd9d4f2d41f7b07ef6c29b4b870375fd522742b",
-    "txId": "001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e",
-    "provenAt": "2026-12-10T08:30:55.695Z",
+    "thresholdId": "MIN5K_LKR_V1",
+    "commitment": "ef5368756a26874172c68251617b6ea604d1b5adfc8caa0febb51d26c7dd436f",
+    "txId": "0057889fba70604e13feb5d41969f8160dc031920d69f6e0760935ed1570d7561d",
+    "provenAt": "2026-12-14T03:51:38.237Z",
     "secondsToLocalProof": 5,
     "secondsToChain": 24
   },
+  "example": "LKR 120,000",
   "verify": {
-    "MIN100K_LKR_V1": true,
+    "MIN5K_LKR_V1": true,
     "MIN1K_USD_V1": false
   },
   "refusals": {
     "alteredAmount": "commitment-mismatch",
-    "lkr80000": "below-threshold"
+    "belowThreshold": "below-threshold",
+    "otherThreshold": "wrong-currency"
   },
   "circuitRefusals": {
     "alteredAmount": "commitment-mismatch: failed assert: commitment-mismatch | Error executing circuit 'proveMinimum' | failed assert: commitment-mismatch",
-    "lkr80000": "below-threshold: failed assert: below-threshold | Error executing circuit 'proveMinimum' | failed assert: below-threshold"
+    "belowThreshold": "below-threshold: failed assert: below-threshold | Error executing circuit 'proveMinimum' | failed assert: below-threshold",
+    "otherThreshold": "wrong-currency: failed assert: wrong-currency | Error executing circuit 'proveMinimum' | failed assert: wrong-currency"
   },
-  "totalSeconds": 907
+  "totalSeconds": 4414
 }
