@@ -110,8 +110,8 @@ describe("summaries", () => {
     const listed = invoice({ status: "LISTED", proofStage: "complete" });
     assert.equal(summarize("lender-a", listed, context).provenMinimum, null);
     const verified = { ...context, verifiedProofs: new Set([listed.id]) };
-    assert.deepEqual(summarize("lender-a", listed, verified).provenMinimum, { minorUnits: 10_000_000, currency: "LKR" });
-    assert.deepEqual(summarize("supplier", listed, context).provenMinimum, { minorUnits: 10_000_000, currency: "LKR" });
+    assert.deepEqual(summarize("lender-a", listed, verified).provenMinimum, { minorUnits: 500_000, currency: "LKR" });
+    assert.deepEqual(summarize("supplier", listed, context).provenMinimum, { minorUnits: 500_000, currency: "LKR" });
   });
 
   it("asks the web app to poll while chain work, a proof or a slip check is still running", () => {
@@ -149,7 +149,7 @@ describe("details", () => {
     assert.equal(supplier.offers.length, 2);
     assert.equal(supplier.selectedLender, "lender-a");
     assert.equal(supplier.proof, "complete");
-    assert.deepEqual(supplier.proofMinimum, { minorUnits: 10_000_000, currency: "LKR" });
+    assert.deepEqual(supplier.proofMinimum, { minorUnits: 500_000, currency: "LKR" });
     assert.deepEqual(supplier.documents.purchaseOrder, {
       name: "PO-7781.pdf", fields: { invoiceNumber: "PO-7781", amount: { minorUnits: 12_000_000, currency: "LKR" }, termDays: 45 },
     });

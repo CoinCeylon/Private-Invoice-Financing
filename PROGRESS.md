@@ -3,7 +3,34 @@
 Where the project stands right now. `TASKS.md` is the plan; this file is the state.
 **Update it at the end of every work session** (what changed, what is next, what is blocked).
 
-Last updated: **13 Dec 2026**
+Last updated: **14 Dec 2026**
+
+## 14 Dec 2026 — End-to-end run after the wallet/Cardano fixes (`ca62c4f`)
+
+Ran the built app (`docker compose --profile app up --build`, http://localhost:8080) against the cloud database
+in `CHAIN_MODE=fake` (what `.env` sets). Test accounts: Gampaha Packaging, Market Buyer, Lender A, Lender B
+(`*.test` emails). One invoice (`INV-2026-0103`, sample `invoice_0043.pdf`) went the whole way to **Closed**.
+
+- **Works:** registration (pending) → admin approve and Approve all → upload and Gemini extraction → buyer approve
+  (registered) → Midnight proof (minimum LKR 5,000) → list → two sealed quotes → select → pledge → advance →
+  payment instruction (Lender A's decrypted bank details) → slip upload matched → lender confirm → balance → Closed.
+  Payments 6,372,000 / 8,496,000 / 1,911,600 LKR match the offer maths. Privacy checks held: lender sees amount hidden
+  and no supplier before selection, Lender B cannot see Lender A's offer or documents (404), buyer sees no offers or fees.
+- **Wallet:** connect works with a CIP-30 wallet (tested with a simulated extension in the browser and a script
+  against Mesh): hex→bech32 address matches Mesh for base and enterprise addresses, mainnet refused, address bound
+  to the account, duplicate/mainnet/invalid addresses refused by `POST /auth/cardano-wallet`. No-wallet menu shows
+  Eternl/Lace links. **Not wired:** `CardanoSigningIntent`, the `cardano` action field and the web `signTx` are unused,
+  so transactions are still signed with server role keys (pledge recorded the placeholder lender key, not the
+  connected wallet). Wallet balance now comes from CIP-30 `getBalance()` (CBOR coin decoded in
+  `lovelaceFromBalance`, `apps/web/src/lib/wallet.ts`); it was hard-coded to 0. Checked in the rebuilt app.
+- **Not tested:** real chain mode (no role mnemonics or Midnight seed in `.env`).
+- **Slow:** each request takes 1–5 s against the cloud database; pledge and close took about 1.5 min each. The
+  Midnight proof and buyer approval took about 30 s.
+- **Tests (fixed):** API builds after regenerating Prisma (the old generated folder was root-owned and stale).
+  Stale tests updated for the LKR 5,000 minimum and the `syncing` first proof stage; the below-minimum proof check
+  now asserts that approval refuses an amount under LKR 5,000 (such an amount can no longer reach the proof step).
+  API 78/78, web 38/38, web build and lint pass (2 old warnings).
+- **Database was not cleared:** the existing admin, manager, `test01*` accounts and older invoices are still there.
 
 ## P3 Phase 7.2 — pledge/default harness implemented; live acceptance pending
 

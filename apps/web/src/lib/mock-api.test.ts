@@ -43,7 +43,7 @@ describe('mock invoice workflow', () => {
     })
     await api.act('buyer', id, { type: 'approve', amount: amountIn('LKR', 12_000_000), acceptedTerms: true })
     await api.act('supplier', id, { type: 'generate-proof' })
-    expect(await api.getInvoice('supplier', id)).toMatchObject({ proof: 'commitment' })
+    expect(await api.getInvoice('supplier', id)).toMatchObject({ proof: 'syncing' })
     time += 5000
     expect(await api.getInvoice('supplier', id)).toMatchObject({ proof: 'complete', status: 'Eligible' })
     await api.act('supplier', id, { type: 'list' })

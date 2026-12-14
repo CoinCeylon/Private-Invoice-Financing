@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { formatAda, lovelaceOf } from './wallet'
+import { formatAda, lovelaceFromBalance } from './wallet'
 
 describe('wallet balance', () => {
-  it('reads lovelace from the asset list and ignores tokens', () => {
-    expect(lovelaceOf([{ unit: 'abc123', quantity: '5' }, { unit: 'lovelace', quantity: '10500000000' }])).toBe(10_500_000_000n)
-    expect(lovelaceOf([])).toBe(0n)
+  it('reads lovelace from a CIP-30 balance that is a bare coin', () => {
+    expect(lovelaceFromBalance('00')).toBe(0n)
+    expect(lovelaceFromBalance('17')).toBe(23n)
+    expect(lovelaceFromBalance('1903e8')).toBe(1_000n)
+    expect(lovelaceFromBalance('1b0000000271d94900')).toBe(10_500_000_000n)
+  })
+
+  it('reads the coin from a [coin, multiasset] balance and ignores tokens', () => {
+    expect(lovelaceFromBalance('821a00989680a0')).toBe(10_000_000n)
+    expect(lovelaceFromBalance('9f1a00989680a0ff')).toBe(10_000_000n)
+  })
+
+  it('refuses a balance that is not a CBOR coin', () => {
+    expect(() => lovelaceFromBalance('zz')).toThrow()
+    expect(() => lovelaceFromBalance('60')).toThrow()
+    expect(() => lovelaceFromBalance('1b00')).toThrow()
   })
 
   it('formats lovelace as ADA with two decimals', () => {

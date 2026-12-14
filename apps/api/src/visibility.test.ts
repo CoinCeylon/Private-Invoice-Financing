@@ -71,7 +71,7 @@ describe("what each role can see", { skip: skipWithoutDatabase }, () => {
       assert.equal(detail.dueDate, null);
       assert.equal(detail.financing, null);
       assert.equal(detail.canQuote, true);
-      assert.deepEqual(detail.provenMinimum, lkr(10_000_000), "proof verified on Midnight, entry Available on Cardano");
+      assert.deepEqual(detail.provenMinimum, lkr(500_000), "proof verified on Midnight, entry Available on Cardano");
       assert.doesNotMatch(JSON.stringify(detail), privateDetails);
       assert.equal((await h.get(lender, `/invoices/${id}/documents/invoice`)).status, 404);
     }

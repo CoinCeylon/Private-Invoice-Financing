@@ -16,6 +16,7 @@ const testnetId = 0 // CIP-30: 0 is every test network (preprod and preview alik
 interface Cip30Api {
   getNetworkId(): Promise<number>
   getChangeAddress(): Promise<string>
+  getBalance(): Promise<string>
   signTx(tx: string, partialSign?: boolean): Promise<string>
 }
 
@@ -67,9 +68,23 @@ export async function installedWallets(): Promise<InstalledWallet[]> {
   return Object.entries(injectedWallets()).map(([id, wallet]) => ({ id, name: wallet.name || id }))
 }
 
-export function lovelaceOf(assets: Array<{ unit: string; quantity: string }>): bigint {
-  const lovelace = assets.find(({ unit }) => unit === 'lovelace')
-  return lovelace ? BigInt(lovelace.quantity) : 0n
+/**
+ * Reads the lovelace from a CIP-30 `getBalance()` result: CBOR hex of a Cardano value, either a bare coin
+ * (unsigned integer) or `[coin, multiasset]`. Only the leading coin is decoded; tokens are ignored.
+ */
+export function lovelaceFromBalance(cborHex: string): bigint {
+  if (!/^(?:[0-9a-f]{2})+$/i.test(cborHex)) throw new Error('The wallet returned an invalid balance.')
+  const bytes = cborHex.match(/.{2}/g)!.map((byte) => Number.parseInt(byte, 16))
+  let offset = 0
+  // A definite (0x80-0x97) or indefinite (0x9f) array header wraps [coin, multiasset].
+  if ((bytes[0] >= 0x80 && bytes[0] <= 0x97) || bytes[0] === 0x9f) offset = 1
+  const head = bytes[offset]
+  if (head === undefined || head >> 5 !== 0) throw new Error('The wallet returned an invalid balance.')
+  const info = head & 0x1f
+  if (info < 24) return BigInt(info)
+  const length = { 24: 1, 25: 2, 26: 4, 27: 8 }[info]
+  if (!length || offset + 1 + length > bytes.length) throw new Error('The wallet returned an invalid balance.')
+  return bytes.slice(offset + 1, offset + 1 + length).reduce((value, byte) => (value << 8n) | BigInt(byte), 0n)
 }
 
 export function formatAda(lovelace: bigint): string {
@@ -85,9 +100,10 @@ export async function connectWallet({ id, name }: InstalledWallet): Promise<Conn
   if (await wallet.getNetworkId() !== testnetId) {
     throw new Error(`${name} is on mainnet. Switch it to the Cardano preprod test network and try again.`)
   }
-  const address = bech32Address(await wallet.getChangeAddress())
+  const [changeAddress, balance] = await Promise.all([wallet.getChangeAddress(), wallet.getBalance()])
+  const address = bech32Address(changeAddress)
   return {
-    address, name, lovelace: 0n,
+    address, name, lovelace: lovelaceFromBalance(balance),
     signTx: (unsignedTransactionCbor) => wallet.signTx(unsignedTransactionCbor, true),
   }
 }

@@ -59,6 +59,6 @@ describe("input checks", { skip: skipWithoutDatabase }, () => {
     await h.must("supplier", id, { type: "generate-proof" });
     const snapshot = await (await h.get("supplier", "/ledger-snapshot")).json();
     assert.equal(snapshot.reference, id);
-    assert.deepEqual(snapshot.provenMinimum, lkr(10_000_000));
+    assert.deepEqual(snapshot.provenMinimum, lkr(500_000));
   });
 });

@@ -136,7 +136,7 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
     const eligible = as<SupplierInvoice>(await h.detail("supplier", id));
     assert.equal(eligible.status, "Eligible");
     assert.equal(eligible.proof, "complete");
-    assert.deepEqual(eligible.provenMinimum, lkr(10_000_000));
+    assert.deepEqual(eligible.provenMinimum, lkr(500_000));
     assert.ok(eligible.timeline.some((entry) => entry.kind === "chain" && entry.chain.network === "Midnight"));
 
     await h.must("supplier", id, { type: "list" });
@@ -242,9 +242,9 @@ describe("invoice workflow over HTTP", { skip: skipWithoutDatabase }, () => {
     assert.deepEqual(await errorOf(await h.act("buyer", draft, { type: "approve", amount: lkr(9_000_000), acceptedTerms: false })), {
       status: 400, error: "Accept the late-payment terms before signing.", code: "invalid-input",
     });
-    await h.must("buyer", draft, { type: "approve", amount: lkr(9_000_000), acceptedTerms: true });
-    assert.deepEqual(await errorOf(await h.act("supplier", draft, { type: "generate-proof" })), {
-      status: 409, error: "The approved amount is below the minimum required for proof.", code: "proof-failed",
+    // An LKR amount below the LKR 5,000 proof minimum is refused at approval, before any proof can start.
+    assert.deepEqual(await errorOf(await h.act("buyer", draft, { type: "approve", amount: lkr(400_000), acceptedTerms: true })), {
+      status: 400, error: "Enter an invoice amount from LKR 5,000.00 to LKR 100,000,000.00.", code: "invalid-input",
     });
   });
 
