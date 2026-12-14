@@ -288,7 +288,7 @@ function acceptSlip(invoice: MockInvoice, source: SlipSource, now: number) {
   const fileName = source.kind === 'upload' ? source.file.name : matches ? 'transfer-matched.pdf' : 'transfer-mismatch.pdf'
   invoice.slip = {
     value: {
-      fileName, amount, reference, result: 'pending', reasons: matches ? [] : [
+      fileName, amount, reference, result: 'pending', corrected: false, reasons: matches ? [] : [
         'Transfer amount differs from the amount due.',
         'Payment reference does not match the instruction.',
       ],
@@ -297,6 +297,20 @@ function acceptSlip(invoice: MockInvoice, source: SlipSource, now: number) {
     matches,
   }
   recordStatus(invoice, 'Slip uploaded', now)
+}
+
+function correctSlip(invoice: MockInvoice, amount: Money, reference: string, now: number) {
+  const instruction = paymentInstruction(invoice)
+  requireCondition(invoice.status === 'Slip uploaded' && invoice.slip?.value.result === 'mismatch',
+    'Only a mismatched slip can be corrected.')
+  requireCondition(instruction, 'Payment instructions are required.')
+  const expected = instruction.reference.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+  const matches = amount.currency === instruction.amount.currency && amount.minorUnits === instruction.amount.minorUnits &&
+    reference.replace(/[^A-Za-z0-9]/g, '').toUpperCase().includes(expected)
+  invoice.slip!.value = { ...invoice.slip!.value, amount, reference, corrected: true,
+    reasons: matches ? ['Buyer corrected the amount and reference after reviewing the slip.'] : ['Buyer correction still does not match the payment instruction.'],
+    result: matches ? 'match' : 'mismatch' }
+  if (matches) recordStatus(invoice, 'Paid by buyer – awaiting lender', now)
 }
 
 function confirmReceipt(invoice: MockInvoice, receipt: PaymentReceipt, now: number) {
@@ -395,6 +409,10 @@ function runAction(
       requireCondition(role === 'buyer' && !invoice.receipt && receiptStatuses.has(status),
         'A slip can only be uploaded for an open payment.')
       acceptSlip(invoice, action.source, now)
+      return
+    case 'correct-slip':
+      requireCondition(role === 'buyer', 'Only the buyer can correct a slip.')
+      correctSlip(invoice, action.amount, action.reference, now)
       return
     case 'confirm-payment':
       requireCondition(selected && !invoice.receipt && receiptStatuses.has(status),

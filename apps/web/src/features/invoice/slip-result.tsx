@@ -25,6 +25,7 @@ export function SlipResult({ slip }: { slip: PaymentSlip }) {
         <div><dt>Extracted amount</dt><dd className="mono">{slip.amount ? formatMoney(slip.amount) : 'Unavailable'}</dd></div>
         <div><dt>Extracted reference</dt><dd className="mono">{slip.reference ?? 'Unavailable'}</dd></div>
       </dl>
+      {slip.corrected && <p className="muted">The buyer reviewed and corrected the extracted slip details.</p>}
     </div>
   )
 }

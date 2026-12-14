@@ -47,6 +47,7 @@ const refusals: Record<ActionType, string> = {
   "send-advance": "Wait for the Cardano pledge to confirm before sending an advance.",
   "instruct-payment": "Payment instructions require a confirmed pledge and a sent advance.",
   "upload-slip": "A slip can only be uploaded for an open payment.",
+  "correct-slip": "Only a mismatched uploaded slip can be corrected by the buyer.",
   "confirm-payment": "Only the recorded lender can confirm an open payment.",
   "report-not-received": "Only the recorded lender can report an open, unconfirmed transfer.",
   "send-balance": "Confirm the transfer before sending the balance.",
@@ -113,6 +114,9 @@ export function parseAction(value: unknown): InvoiceAction {
       return { type, lender: value.lender };
     case "upload-slip":
       return { type, source: parseSlipSource(value.source) };
+    case "correct-slip":
+      if (!isRecord(value.amount) || typeof value.reference !== "string" || value.reference.trim().length < 1 || value.reference.length > 160) throw malformed();
+      return { type, amount: parseMoney(value.amount), reference: value.reference.trim() };
     case "sign-pledge":
       return { type, cardano: parseCardanoAuthorization(value.cardano) };
     case "send-balance":
@@ -722,6 +726,30 @@ async function uploadSlip(services: Services, invoice: InvoiceState, source: Sli
   services.jobs.run(`slip ${invoice.reference}`, () => checkSlip(services, invoice.id, payment.id, documentId, outcome));
 }
 
+async function correctSlip(
+  services: Services, invoice: InvoiceState, amount: Money, reference: string, refused: string,
+) {
+  const payment = invoice.buyerPayment;
+  const instruction = paymentInstruction(invoice);
+  requireThat(payment && instruction && payment.slip.documentId, () => wrongStatus("Upload a slip before correcting its details."));
+  requireThat(!payment.arrivedOn && payment.slip.result === "mismatch", () => wrongStatus(refused));
+  requireThat(validAmount(amount), () => invalidInput(amountMessage));
+  requireThat(amount.currency === instruction.amount.currency && reference.length <= 160, () => invalidInput("Enter the instructed currency and a valid payment reference."));
+  const normalized = (value: string) => value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const matches = amount.minorUnits === instruction.amount.minorUnits && normalized(reference).includes(normalized(instruction.reference));
+  const reasons = matches ? ["Buyer corrected the amount and reference after reviewing the slip."] :
+    ["Buyer correction still does not match the payment instruction. The lender must verify receipt." ];
+  await services.prisma.$transaction(async (tx) => {
+    const { count } = await tx.payment.updateMany({
+      where: { id: payment.id, slipDocumentId: payment.slip.documentId, slipResult: "mismatch", arrivedOn: null },
+      data: { slipResult: matches ? "match" : "mismatch", slipAmountMinor: BigInt(amount.minorUnits), slipReference: reference, slipReasons: reasons,
+        ...(matches ? { sentAt: services.now() } : {}) },
+    });
+    requireThat(count === 1, () => wrongStatus("The slip changed while it was being corrected."));
+    if (matches) await transition(tx, invoice.id, "SLIP_UPLOADED", "PAID_BY_BUYER_AWAITING_LENDER");
+  });
+}
+
 async function confirmPayment(
   services: Services, invoice: InvoiceState, receipt: { amount: Money; arrivalDate: string }, refused: string,
 ) {
@@ -989,6 +1017,8 @@ async function runAction(
       return instructPayment(services, invoice, refused);
     case "upload-slip":
       return uploadSlip(services, invoice, action.source, file, refused);
+    case "correct-slip":
+      return correctSlip(services, invoice, action.amount, action.reference, refused);
     case "confirm-payment":
       return confirmPayment(services, invoice, action.receipt, refused);
     case "report-not-received":

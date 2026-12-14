@@ -102,6 +102,7 @@ export interface PaymentSlip {
   reference: string | null
   result: 'pending' | 'match' | 'mismatch'
   reasons: string[]
+  corrected: boolean
 }
 
 export interface PaymentReceipt {
@@ -193,6 +194,7 @@ export type InvoiceAction =
   | { type: 'send-advance' }
   | { type: 'instruct-payment' }
   | { type: 'upload-slip'; source: SlipSource }
+  | { type: 'correct-slip'; amount: Money; reference: string }
   | { type: 'confirm-payment'; receipt: PaymentReceipt }
   | { type: 'report-not-received' }
   | { type: 'send-balance'; cardano?: CardanoAuthorization }
