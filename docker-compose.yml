@@ -87,6 +87,12 @@
       MIDNIGHT_NODE_URL: "${MIDNIGHT_NODE_URL:-}"
       MIDNIGHT_CONTRACT_ADDRESS: "${MIDNIGHT_CONTRACT_ADDRESS:-}"
       MIDNIGHT_WALLET_SEED: "${MIDNIGHT_WALLET_SEED:-}"
+      MIDNIGHT_WALLET_STATE_DIR: /var/lib/invoice-veil/midnight-wallet
+      MIDNIGHT_INDEXER_DEPLOYMENT_ID: "${MIDNIGHT_INDEXER_DEPLOYMENT_ID:-}"
+      MIDNIGHT_INDEXER_OWNED: "${MIDNIGHT_INDEXER_OWNED:-false}"
+
+    volumes:
+      - midnight_wallet_state:/var/lib/invoice-veil/midnight-wallet
 
     depends_on:
       postgres:
@@ -159,6 +165,7 @@
 
 volumes:
   postgres_data:
+  midnight_wallet_state:
   dev_root_node_modules:
   dev_api_node_modules:
   dev_web_node_modules:

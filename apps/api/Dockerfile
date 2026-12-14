@@ -63,6 +63,7 @@ ENV NODE_ENV=production PORT=4000
 WORKDIR /app
 # node_modules keeps the Prisma CLI for `migrate deploy` at start.
 COPY --from=build --chown=node:node /app /app
+RUN mkdir -p /var/lib/invoice-veil/midnight-wallet && chown node:node /var/lib/invoice-veil/midnight-wallet && chmod 700 /var/lib/invoice-veil/midnight-wallet
 USER node
 WORKDIR /app/apps/api
 EXPOSE 4000

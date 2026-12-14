@@ -5,7 +5,7 @@ import { createMemoryBackend } from "./memory-backend.js";
 import { computeCommitmentHex, hexToBytes, toCircuitFields } from "./commitment.js";
 import { midnightConfigFromEnv } from "./config.js";
 import { toProofError } from "./errors.js";
-import { createMinimumValueProver } from "./prover.js";
+import { createMinimumValueProver, createProverOnBackend } from "./prover.js";
 
 // Fictional demo invoice: Gampaha Packaging -> Market Buyer, LKR 120,000.
 async function demoInvoice(): Promise<{ fields: CommitmentFieldsV1; salt: string }> {
@@ -26,6 +26,38 @@ async function expectProofError(promise: Promise<unknown>, code: string): Promis
   expect(error).toBeInstanceOf(ProofError);
   expect((error as ProofError).code).toBe(code);
 }
+
+describe("Midnight error classification", () => {
+  it("reports a deployed verifier mismatch as a contract configuration failure", () => {
+    const error = toProofError(new Error(
+      "The contract is not the expected contract type. Deployed verifier key differs from the local one: proveMinimum.",
+    ), "proving");
+    expect(error.code).toBe("submit-failed");
+    expect(error.message).toMatch(/deployed Midnight contract does not match/i);
+  });
+});
+
+describe("proof retry", () => {
+  it("keeps the same backend after a recoverable proof failure", async () => {
+    let calls = 0;
+    const backend = {
+      contractAddress: "contract",
+      proveMinimum: async () => {
+        calls++;
+        if (calls === 1) throw new ProofError("proof-server-unavailable", "Temporary outage.");
+        return { txId: "ab".repeat(32) };
+      },
+      readProven: async () => 1n,
+      close: async () => undefined,
+    };
+    const prover = createProverOnBackend(backend);
+    const { fields, salt } = await demoInvoice();
+    const commitment = await prover.computeCommitment(fields, salt);
+    await expectProofError(prover.prove(commitment, fields, salt, "MIN5K_LKR_V1"), "proof-server-unavailable");
+    expect((await prover.prove(commitment, fields, salt, "MIN5K_LKR_V1")).txId).toBe("ab".repeat(32));
+    expect(calls).toBe(2);
+  });
+});
 
 // The scenario FakeProver passes (docs/interfaces.md § 8 step 2), run on both.
 const provers: [string, () => MinimumValueProver][] = [

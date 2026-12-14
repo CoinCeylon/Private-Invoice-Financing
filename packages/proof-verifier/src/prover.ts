@@ -21,6 +21,10 @@ export interface ClosableProver extends MinimumValueProver {
   readonly contractAddress: string;
   /** Stops the wallet if one was started. */
   close(): Promise<void>;
+  warmup(): Promise<void>;
+  status(): Promise<unknown>;
+  registrationPlan(): Promise<unknown>;
+  approveRegistration(planId: unknown, confirmation: unknown): Promise<unknown>;
 }
 
 export function createProverOnBackend(backend: ProofBackend | Promise<ProofBackend>): ClosableProver {
@@ -78,6 +82,18 @@ export function createProverOnBackend(backend: ProofBackend | Promise<ProofBacke
 
     async close() {
       await (await ready).close();
+    },
+    async warmup() { await (await ready).warmup?.(); },
+    async status() { return (await ready).status?.() ?? { phase: "simulated", proofReady: false }; },
+    async registrationPlan() {
+      const plan = (await ready).registrationPlan;
+      if (!plan) throw new Error("NIGHT registration is unavailable in simulated mode.");
+      return plan();
+    },
+    async approveRegistration(planId, confirmation) {
+      const approve = (await ready).approveRegistration;
+      if (!approve) throw new Error("NIGHT registration is unavailable in simulated mode.");
+      return approve(planId, confirmation);
     },
   };
 }
