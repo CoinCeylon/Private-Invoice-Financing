@@ -8,7 +8,28 @@ chosen lender gets the documents, and the same invoice can never be financed twi
 - **Demo video (2–4 min):** _link to be added_ <!-- TODO: add the video URL before submitting -->
 - **Project document:** [`docs/PROJECT.md`](docs/PROJECT.md): users, architecture, privacy model, business model, evidence and limits
 
-All companies, people and invoices in this repository are fictional. Both blockchains are test networks.
+All companies, people and invoices in this repository are fictional. Both blockchains are test networks. This
+repository is a prototype and is not production-ready for real-money financing.
+
+## Project status
+
+The table below distinguishes repository evidence from claims that require a live environment. Status was reviewed on
+14 December 2026.
+
+| Area | Status | What that means |
+| --- | --- | --- |
+| Local fake-chain workflow | Working in the repository | The application supports the supplier, buyer, lender, manager and admin flows with `CHAIN_MODE=fake`. |
+| Web tests | Verified: 40/40 passed | Executed from the current checkout. |
+| Midnight proof-verifier tests | Verified: 42/42 passed | Executed from the current checkout; these are library tests, not a new Preview proof. |
+| API tests | Not re-verified in this environment | The last recorded project result is documented in [`PROGRESS.md`](PROGRESS.md); run them in the dev container. |
+| Cardano registry tests | Not re-verified in this environment | The last recorded project result is documented in [`PROGRESS.md`](PROGRESS.md); run them in the dev container. |
+| Cardano Preprod and Midnight Preview | Test-network evidence exists | This does not mean that the current local API is connected or that production readiness is established. |
+| Real-chain end-to-end application | Not complete | It requires funded test wallets and live configuration. |
+| Production wallet signing | Not complete | Current workflow code still uses server-held test wallets for chain actions. |
+
+For a current runtime check, start the application and inspect `/health`, `/health/networks`, and the relevant service
+logs. A configured adapter or a healthy service endpoint alone does not prove that a complete blockchain transaction or
+Gemini extraction request succeeded.
 
 ## The idea in 3 lines
 
@@ -123,9 +144,12 @@ suppliers first, then a second lender) and the numbers behind it:
 
 ---
 
-## What works today
+## What works and what was verified
 
-**Live on test networks**
+**Previously verified on test networks**
+
+These are recorded test-network results, not a claim that the networks are currently reachable from this checkout.
+
 - Midnight Preview: the current LKR 5,000 minimum-value contract is `8eed170f…4ee6f198` (deployed 14 Dec). A
   LKR 120,000 proof against it (tx `0057889f…1570d7561d`) was verified by the running API through the live
   indexer. The earlier `45931a69…6ec27c79` contract uses the old LKR 100,000 threshold and must not be configured
@@ -148,12 +172,17 @@ suppliers first, then a second lender) and the numbers behind it:
 - The API keeps one Midnight wallet per process, warmed at startup and checkpointed every minute to a private
   Docker volume. NIGHT registration for DUST fees is a separate, admin-approved action
   ([runbook](docs/MIDNIGHT-WALLET-RUNBOOK.md)).
-- AI invoice and slip reading: 100% field accuracy on 10 **fictional** team-made samples.
-- Tests: API 78 and web 38 (14 Dec); Cardano library 109, Aiken 67 checks and extraction 33 (13 Dec); all passing.
+- Recorded extraction benchmark: 100% field accuracy on 10 **fictional** team-made samples. This is a small local
+  benchmark, not a guarantee of accuracy on real customer documents.
+- Current checkout checks: web 40/40 and proof-verifier 42/42 passed on 14 Dec. Historical results for the API,
+  Cardano registry, Aiken contract and extraction service are recorded in [`PROGRESS.md`](PROGRESS.md); they are not
+  reported here as a fresh all-project test run.
 
 **Not yet**
-- The integrated app on real chains end to end: the code is wired, but the server needs funded test wallets.
-- Signing with the connected browser wallet: transactions are still signed with server-held **test** wallets.
+- The integrated app on real chains end to end: the code is wired, but the server needs funded test wallets and a live
+  runtime verification.
+- Non-custodial browser-wallet signing: the connected CIP-30 wallet is bound to the account, but chain transactions are
+  still signed with server-held **test** wallets. This is not acceptable as a production signing model.
 - Interviews with real suppliers, buyers and lenders.
 - Payments happen off-platform (bank transfer); the app records them and checks the slip.
 
@@ -338,16 +367,26 @@ Open http://localhost:5173. Vite reloads web edits, and the API watcher restarts
 installs workspace dependencies, generates the Prisma client, and applies existing migrations. Stop the dev
 app with `docker compose --profile dev stop dev-app`; dependency or Dockerfile changes need a rebuild.
 
-### Tests
+### Tests and verification
 
 ```bash
 pnpm --filter web test
 pnpm --filter api test
 ```
 
-Run the API tests inside the dev container: most of them create a throwaway database next to the dev
+Run the API tests inside the dev container. Most tests create a throwaway database next to the dev
 database (from `DATABASE_URL`), run the whole workflow against it with the fake chains, and drop it again.
 `pnpm --filter api typecheck` also checks the test files.
+
+Run the package tests as follows:
+
+```bash
+pnpm --filter @invoice-veil/cardano-registry test
+pnpm --filter @invoice-veil/proof-verifier test
+```
+
+The Cardano lifecycle harness is a separate live test. It requires funded Preprod wallets and must not be run with
+real recovery phrases copied into source files or chat. See the package README for its required secret configuration.
 
 The extraction tests need its Python packages once:
 
@@ -375,10 +414,16 @@ If a page does not open, check the **Ports** tab in VS Code.
 
 ---
 
-## Important notes
+## Important limitations and safety notes
 
 - **No real money.** Payments are off-platform transfers; configured blockchains are **test networks**.
 - **Limit:** we protect only lenders that use our app. A lender outside the app is not recorded, so the buyer will not pay it.
+- **Server-held wallets are demo-only.** Do not use participant recovery phrases in the API for production. Supplier,
+  buyer and lender authorization must use participant-owned wallets and a complete multi-party signing flow.
+- **AI status is limited.** Extraction-service health confirms service reachability and OCR availability; it does not
+  prove that Gemini credentials work or that a real invoice was successfully extracted.
+- **Live evidence can expire.** Testnet deployments, wallet balances, indexer state and service availability change over
+  time. Re-run the checks before presenting the project as live.
 
 ---
 
