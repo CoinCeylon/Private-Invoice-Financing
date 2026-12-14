@@ -76,7 +76,8 @@ Midnight can **prove something is true without showing the details**. This is ca
 > It's like proving you are over 18 **without** showing your birthday.
 
 **In our app:** Midnight proves _"this invoice is at least LKR 5,000"_. The real amount (LKR 120,000) stays
-hidden. Lenders trust this proof and quote without seeing the invoice. The proof is tied to a commitment (a hash
+hidden. Lenders trust this proof and quote without seeing the invoice. LKR invoices from LKR 5,000 up to
+LKR 100,000,000 are accepted; USD invoices are proven against a USD 1,000 minimum. The proof is tied to a commitment (a hash
 of the invoice fields and a secret salt), so the chosen lender can later check that the documents it receives
 are exactly the ones that were proven.
 
@@ -125,10 +126,12 @@ suppliers first, then a second lender) and the numbers behind it:
 ## What works today
 
 **Live on test networks**
-- Midnight Preview: the current LKR 5,000 contract is `8eed170f…4ee6f198`; a recorded LKR 120,000 proof
-  (`0057889f…1570d7561d`) was read back through the live indexer. The earlier `45931a69…6ec27c79` contract
-  uses the old LKR 100,000 threshold and must not be configured for new proofs. Historical acceptance details
-  are in [`contracts/midnight/deployments/`](contracts/midnight/deployments) and the proof verifier README.
+- Midnight Preview: the current LKR 5,000 minimum-value contract is `8eed170f…4ee6f198` (deployed 14 Dec). A
+  LKR 120,000 proof against it (tx `0057889f…1570d7561d`) was verified by the running API through the live
+  indexer. The earlier `45931a69…6ec27c79` contract uses the old LKR 100,000 threshold and must not be configured
+  for new proofs; its acceptance runs (LKR and USD) are kept in
+  [`contracts/midnight/deployments/`](contracts/midnight/deployments). Full IDs are in the
+  [proof library README](packages/proof-verifier/README.md).
 - Cardano Preprod: registry policy `a0e5aa37dedff28124083196c03f060731bffab473ba1827febad78c`. Register, amend,
   pledge, default, close, cancel and competing pledges (one wins, the other is refused) run live by the Cardano
   developer with the lifecycle harness in [`packages/cardano-registry`](packages/cardano-registry/README.md).
@@ -136,11 +139,21 @@ suppliers first, then a second lender) and the numbers behind it:
 **Working locally**
 - The full workflow for supplier, buyer, lender, manager and admin in the web app, on the authenticated API,
   with in-memory chains (`CHAIN_MODE=fake`) that follow the same interfaces and refusals as the real ones.
+  On 14 Dec one invoice went from upload to **Closed** in the built app, with two sealed quotes, and the privacy
+  checks held (no lender saw another's offer or the invoice before selection; the buyer saw no offers or fees).
+- Cardano wallet connection: any CIP-30 wallet (Eternl, Lace) on Preprod connects, shows its tADA balance and is
+  bound to the signed-in account (`POST /auth/cardano-wallet`; mainnet and duplicate addresses are refused).
+- A network panel in the app shows Cardano, Midnight (wallet syncing, funding, contract binding, proof ready)
+  and AI extraction status, from `GET /health/networks`.
+- The API keeps one Midnight wallet per process, warmed at startup and checkpointed every minute to a private
+  Docker volume. NIGHT registration for DUST fees is a separate, admin-approved action
+  ([runbook](docs/MIDNIGHT-WALLET-RUNBOOK.md)).
 - AI invoice and slip reading: 100% field accuracy on 10 **fictional** team-made samples.
-- Tests: API 75, Cardano library 109, Aiken 67 checks, extraction 33, web 36, all passing (13 Dec).
+- Tests: API 78 and web 38 (14 Dec); Cardano library 109, Aiken 67 checks and extraction 33 (13 Dec); all passing.
 
 **Not yet**
 - The integrated app on real chains end to end: the code is wired, but the server needs funded test wallets.
+- Signing with the connected browser wallet: transactions are still signed with server-held **test** wallets.
 - Interviews with real suppliers, buyers and lenders.
 - Payments happen off-platform (bank transfer); the app records them and checks the slip.
 
@@ -173,8 +186,8 @@ database is not populated with sample companies or invoices. The first admin is 
 | Website                 | React + Vite + TypeScript             |
 | Server (API)            | Express + TypeScript                  |
 | Database                | PostgreSQL + Prisma                   |
-| Reading invoices (AI)   | Python + FastAPI + Tesseract OCR      |
-| Cardano smart contract  | Aiken + Mesh                          |
+| Reading invoices (AI)   | Python + FastAPI + Tesseract OCR, Gemini fallback |
+| Cardano smart contract  | Aiken + Mesh (CIP-30 browser wallet)  |
 | Midnight smart contract | Compact + Midnight.js                 |
 
 ### Versions
@@ -300,8 +313,16 @@ docker compose --profile app up --build
 ```
 
 Open http://localhost:8080. This builds `apps/api/Dockerfile` and `apps/web/Dockerfile` and runs them next to
-PostgreSQL and the extraction service. The API applies database migrations when it starts. Stop it with
-`docker compose --profile app stop api web`.
+PostgreSQL, the proof server and the extraction service. The API applies database migrations when it starts. Stop
+it with `docker compose --profile app stop api web` (never `down -v`: that deletes the database and the Midnight
+wallet volume).
+
+This profile defaults to **`CHAIN_MODE=real`** (Cardano Preprod and Midnight Preview). It needs the four
+`CARDANO_*_MNEMONIC` values, `MIDNIGHT_WALLET_SEED` and `MIDNIGHT_CONTRACT_ADDRESS` (the current address is in
+`.env.example`) in your private `.env`, all for funded **test** wallets. Without them, set `CHAIN_MODE=fake` in
+`.env` to run on the in-memory chains. Sign-in keeps working if a chain fails to start; chain actions then
+return 503 and `http://localhost:8080/api/health/networks` shows what is missing. Midnight wallet setup:
+[`docs/MIDNIGHT-WALLET-RUNBOOK.md`](docs/MIDNIGHT-WALLET-RUNBOOK.md).
 
 **Live-reload development in Docker**
 
@@ -376,6 +397,7 @@ If a page does not open, check the **Ports** tab in VS Code.
 
 - [`docs/PROJECT.md`](docs/PROJECT.md): the project document (users, architecture, privacy, business model, evidence, limits)
 - [`docs/interfaces.md`](docs/interfaces.md): the agreed module interfaces
+- [`docs/MIDNIGHT-WALLET-RUNBOOK.md`](docs/MIDNIGHT-WALLET-RUNBOOK.md): running the Midnight wallet and approving NIGHT registration
 - Module guides: [API](apps/api/README.md), [Cardano registry](packages/cardano-registry/README.md),
   [Cardano contract](contracts/cardano/README.md), [Midnight contract](contracts/midnight/README.md),
   [Midnight proof library](packages/proof-verifier/README.md), [extraction service](services/extraction/README.md)

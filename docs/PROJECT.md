@@ -123,7 +123,9 @@ The API is the only component that talks to the chains and to the extraction ser
 behind a typed interface frozen on 28 Nov ([`docs/interfaces.md`](interfaces.md),
 [`packages/shared/src`](../packages/shared/src)), with in-memory fakes (`FakeRegistry`, `FakeProver`) that
 pass the same acceptance scenario as the real libraries. `CHAIN_MODE=fake` runs the whole app without chains;
-`CHAIN_MODE=real` switches to the Cardano and Midnight libraries.
+`CHAIN_MODE=real` switches to the Cardano and Midnight libraries (the default for the built Compose app). If a
+chain fails to start, sign-in still works, chain actions return 503 and `GET /health/networks` reports which
+network, wallet or contract is not ready; the web app shows the same status in its network panel.
 
 | Module | Folder | Stack |
 |---|---|---|
@@ -137,7 +139,7 @@ pass the same acceptance scenario as the real libraries. `CHAIN_MODE=fake` runs 
 | Invoice and slip reading | [`services/extraction`](../services/extraction) | Python 3.12, FastAPI, pdfplumber, Tesseract |
 
 Everything runs in Docker Compose (PostgreSQL, proof server, extraction, API, web behind Caddy), and a dev
-container pins every tool version.
+container pins every tool version. The API's Midnight wallet state lives in its own Docker volume (see section 6).
 
 ## 5. Why Cardano
 
@@ -217,6 +219,14 @@ document itself. After selection, the chosen lender receives the fields and the 
 check: it recomputes the commitment and compares it with the on-chain value, so it knows the documents it
 received are the ones that were proven.
 
+**Running the Midnight wallet.** The API starts one Midnight wallet when the process starts, so the first proof
+does not wait for a cold sync. Its shielded, unshielded and DUST state is checkpointed every minute to a private
+volume (directory mode 0700, files 0600; the seed is never written there). Readiness is reported in steps:
+syncing, funding, contract binding and proof ready. Proof fees are paid in DUST, which comes from registered
+NIGHT; the API never registers NIGHT on its own. An admin asks for a read-only registration plan with the estimated
+fee and approves it separately, and an interrupted registration blocks any retry until a person checks it.
+Steps: [`docs/MIDNIGHT-WALLET-RUNBOOK.md`](MIDNIGHT-WALLET-RUNBOOK.md).
+
 Why both chains: Midnight keeps the deal data private while lenders compete; Cardano gives the public,
 one-pledge-only record that the buyer and all lenders can rely on. Neither chain alone covers both needs.
 
@@ -290,8 +300,8 @@ the interview guide includes the exact pricing questions (subscription vs 0.5% v
    replaces that.
 3. **Second lender.** With two lenders the sealed, competing quotes start to matter, and the privacy benefit
    becomes the reason suppliers bring more invoices.
-4. **Exporters and USD.** The USD threshold (`MIN1K_USD_V1`) is already proven on Midnight, so export invoices
-   in USD work the same way.
+4. **Exporters and USD.** The circuit already has a USD threshold (`MIN1K_USD_V1`, proven live on the first
+   Preview contract), so export invoices in USD work the same way.
 
 What has to be true, and how we would check it: suppliers will let a buyer approve invoices in a web app;
 lenders will quote against a minimum-value proof without seeing the invoice; buyers will pay the payee shown by
@@ -306,8 +316,12 @@ before any real use.
   [`contracts/cardano/SECURITY.md`](../contracts/cardano/SECURITY.md).
 - **Registry trust:** anyone can mint an entry for any invoice key, so the API trusts only entries that name the
   platform's own supplier and buyer keys; foreign entries cannot block a payment or pose as the real one.
-- **Application:** email/password with hashed passwords and HTTP-only sessions; every organisation account is
-  approved by a manager; finance routes are scoped to the signed-in organisation; rate-limited sign-in.
+- **Application:** email/password with hashed passwords and HTTP-only sessions that expire after one hour; every
+  organisation account is approved by a manager; finance routes are scoped to the signed-in organisation;
+  rate-limited sign-in.
+- **Wallets:** a connected CIP-30 wallet is bound to one account; the API derives the key hash from the address
+  itself and refuses mainnet, invalid and already-bound addresses. The Midnight wallet checkpoint is private to
+  the API container, and spending NIGHT on registration needs an admin's explicit approval of a five-minute plan.
 - **Audit:** a full security review on 12 Dec found 22 issues (one high: a credential in `.env.example`);
   all confirmed findings were fixed on 12–13 Dec, including cross-supplier data leaks, extraction-service
   memory limits and indexer rollback handling.
@@ -320,23 +334,30 @@ before any real use.
 
 | What | Where | Evidence |
 |---|---|---|
-| Minimum-value contract deployed | Midnight Preview | contract `45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79` |
-| LKR 120,000 proven against the old `MIN100K_LKR_V1` threshold (local proof 5 s, on chain 24 s) | Midnight Preview | tx `001165f75f6d4ee873de22d79541eac6d69251b1a2d09ddb0d8e962f2daba2b85e` |
-| USD 2,500 proven against `MIN1K_USD_V1` | Midnight Preview | tx `001e3a1747a626a5bf55ca58745c378011a5b86e13658d11cb1c3aed97f919c7ea` |
-| Altered amount, LKR 80,000 and wrong currency refused by the old circuit | Midnight Preview | [`contracts/midnight/deployments/`](../contracts/midnight/deployments) |
+| Current minimum-value contract (`MIN5K_LKR_V1`, LKR 5,000) deployed 14 Dec | Midnight Preview | contract `8eed170f839f854c183b3bed9764d6fb40ab9359e49de80b3a71aca14ee6f198`, deploy tx `008af6bc43e738be9597900323b82b53967679a771d58e3366863e5168be611fd7` |
+| LKR 120,000 proven against `MIN5K_LKR_V1`, then verified by the running API through the live indexer | Midnight Preview | tx `0057889fba70604e13feb5d41969f8160dc031920d69f6e0760935ed1570d7561d` |
+| Historical: first contract with the old LKR 100,000 threshold; LKR 120,000 proven (local proof 5 s, on chain 24 s), USD 2,500 proven against `MIN1K_USD_V1`, altered amount, under-minimum and wrong currency refused | Midnight Preview | contract `45931a69ea1e9c0551cf287aaec6abf77a0c713ceaf914b78b8283ea6ec27c79`, txs `001165f7…daba2b85e` and `001e3a17…7f919c7ea`, [`contracts/midnight/deployments/`](../contracts/midnight/deployments). Not compatible with the current circuit. |
 | Registry lifecycle: register, amend, pledge, default, close, cancel; competing pledges (one wins, the other is refused); unrelated lender cannot default or close | Cardano Preprod | Run by the Cardano developer with the lifecycle harness in [`packages/cardano-registry`](../packages/cardano-registry); run manifests are kept locally, not committed |
 
 **Working locally**
 
 - The full web workflow for supplier, buyer, lender, manager and admin, on the authenticated API with
   `CHAIN_MODE=fake` (in-memory chains that follow the same interfaces and refusals as the real ones).
-- Tests (13 Dec): API 75/75, Cardano library 109/109, Aiken 67/67 checks, extraction 33/33, web 36/36.
+- End-to-end run on 14 Dec in the built app: one LKR invoice went from upload, Gemini extraction, buyer approval,
+  minimum-value proof, two sealed quotes, selection, pledge, advance, payment instruction (with the selected
+  lender's decrypted payout details), slip match and lender confirmation to **Closed**. The amounts paid matched
+  the offer maths, and the privacy rules in section 7 held (the other lender got 404 on the winning offer and documents).
+- CIP-30 wallet connection (Eternl, Lace): Preprod address and tADA balance shown, address bound to the account.
+- Tests: API 78/78 and web 38/38 (14 Dec); Cardano library 109/109, Aiken 67/67 checks, extraction 33/33 (13 Dec).
 - `docker compose --profile app up --build` runs the built app on http://localhost:8080.
 
 **Not done yet**
 
 - The integrated app running end to end with `CHAIN_MODE=real`: the code is wired, but it needs funded server
   wallets for Cardano Preprod and Midnight, which this workspace does not have.
+- Signing with the connected browser wallet: the API has the data model for it (`CardanoSigningIntent`), but
+  transactions are still signed with server-held test wallets.
+- A NIGHT registration through the new admin approval flow (planned, not yet submitted).
 - Interviews with real suppliers, buyers and lenders.
 - Cloud deployment with HTTPS.
 
@@ -345,7 +366,8 @@ before any real use.
 | Limit today | Next step |
 |---|---|
 | Payments are ordinary bank transfers outside the app; the app records them and checks slips. | Stablecoin or bank-API settlement as an option. |
-| Transactions are signed with server-held **test** wallets. | Browser wallet signing (the CIP-30 wallet connection is already in the web app) and per-organisation keys. |
+| Transactions are signed with server-held **test** wallets. | Browser wallet signing: the CIP-30 wallet already connects and is bound to the account; the next step is sending unsigned transactions to it for each party's signature. |
+| One API instance per Midnight wallet: the wallet session and checkpoints are not shared between processes. | A separate wallet service, or a lock between instances, before scaling the API. |
 | The registry key is (buyer, invoice number). A supplier who registers a colliding number first can block another supplier's approval (no data leaks). | Add the supplier to the key (interface change). |
 | The chain enforces one pledge per entry; preventing two entries for the same real invoice relies on the buyer approving once. | Buyer-side duplicate checks across suppliers; shared registry between platforms. |
 | The platform operator sees invoice amounts. | Client-side proving so the amount never reaches the server. |
